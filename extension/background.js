@@ -18,7 +18,7 @@ async function setBadge(tabId, on) {
 const hostOf = (url) => { try { return new URL(url).hostname; } catch (e) { return ""; } };
 
 async function getSettings() {
-  const r = await chrome.storage.local.get({ lang: "Auto", sites: [], fast: false, backup: false, gemini: true, local: false });
+  const r = await chrome.storage.local.get({ lang: "Auto", sites: [], fast: false, backup: false, gemini: true, local: false, groq: true });
   return r;
 }
 
@@ -157,7 +157,7 @@ async function handleTranslate(msg, tab) {
   if (!tab || !(await isOn(tab.id))) return { error: "translation is OFF for this tab" };
   const st = await getSettings();
   const base = { lang: st.lang, fast: !!st.fast, page_url: tab.url || "", url: msg.url || "", fresh: !!msg.fresh, backup: !!st.backup,
-                 gemini: st.gemini !== false, local: !!st.local };
+                 gemini: st.gemini !== false, local: !!st.local, groq: st.groq !== false };
 
   // agla chapter pehle se translate ho chuka: download/upload ke bina seedha
   if (msg.url && !msg.fresh && !msg.prefetch) {

@@ -25,7 +25,7 @@ DEFAULT_CONFIG = {
 }
 
 # popup ke switch (har request ke saath aate hain): Gemini chalaye ya nahi, local AI chalaye ya nahi
-PREFS = {"gemini": True, "local": True}  # local: Gemini busy / limit par PC wala model (Ollama na ho to chhod deta)
+PREFS = {"gemini": True, "local": True, "groq": True}  # local: Gemini busy / limit par PC wala model (Ollama na ho to chhod deta)
 
 LANG_NAMES = {"ja": "Japanese", "ko": "Korean", "zh_hans": "Chinese",
               "zh_hant": "Chinese", "en": "English"}
@@ -750,7 +750,7 @@ def limit_wait():
     now = time.time()
     waits = []
     for p in cfg["providers"]:
-        if p in PROVIDERS and cfg.get(p, {}).get("api_key"):
+        if p in PROVIDERS and cfg.get(p, {}).get("api_key") and PREFS.get(p, True):
             w = resting(p, cfg)
             if w <= 0:
                 return 0
@@ -764,6 +764,8 @@ def provider_status():
     for p in cfg["providers"] + (["local"] if "local" not in cfg["providers"] else []):
         if p == "local":
             out[p] = local_status(cfg) if PREFS.get("local") else "off"
+        elif p == "groq" and not PREFS.get("groq", True):
+            out[p] = "off"
         elif p == "nllb":
             import nllb
             out[p] = "ready" if nllb.AVAILABLE else "not installed"
@@ -787,6 +789,8 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
     order = [p for p in cfg["providers"] if p != "local"]
     if not PREFS.get("gemini", True):
         order = [p for p in order if p != "gemini"]
+    if not PREFS.get("groq", True):
+        order = [p for p in order if p != "groq"]
     if PREFS.get("local"):  # Gemini ke baad (ya Gemini band ho to sabse pehle), Groq se pehle
         i = order.index("gemini") + 1 if "gemini" in order else 0
         order.insert(i, "local")

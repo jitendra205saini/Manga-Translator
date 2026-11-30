@@ -19,7 +19,7 @@ const $ = (id) => document.getElementById(id);
 
   const k = `tab_${tab.id}`;
   let on = !!(await chrome.storage.session.get(k))[k];
-  const { lang, sites, fast, backup, gemini, local } = await chrome.storage.local.get({ lang: "Auto", sites: [], fast: false, backup: false, gemini: true, local: false });
+  const { lang, sites, fast, backup, gemini, local, groq } = await chrome.storage.local.get({ lang: "Auto", sites: [], fast: false, backup: false, gemini: true, local: false, groq: true });
 
   const paint = () => {
     $("toggle").textContent = on ? "ON (this tab)" : "OFF";
@@ -33,6 +33,8 @@ const $ = (id) => document.getElementById(id);
   $("loc").checked = local;
   $("gem").onchange = () => { chrome.storage.local.set({ gemini: $("gem").checked }); serverStatus(); };
   $("loc").onchange = () => { chrome.storage.local.set({ local: $("loc").checked }); serverStatus(); };
+  $("grq").checked = groq;
+  $("grq").onchange = () => { chrome.storage.local.set({ groq: $("grq").checked }); serverStatus(); };
   $("backup").checked = backup;
   $("backup").onchange = () => chrome.storage.local.set({ backup: $("backup").checked });
   $("always").checked = sites.includes(host);
@@ -91,11 +93,11 @@ const $ = (id) => document.getElementById(id);
   const opened = Date.now();
   async function serverStatus() {
   try {
-    const r = await (await fetch(`http://127.0.0.1:47391/health?gemini=${$("gem").checked ? 1 : 0}&local=${$("loc").checked ? 1 : 0}`)).json();
+    const r = await (await fetch(`http://127.0.0.1:47391/health?gemini=${$("gem").checked ? 1 : 0}&local=${$("loc").checked ? 1 : 0}&groq=${$("grq").checked ? 1 : 0}`)).json();
     const lines = Object.entries(r.providers || {}).filter(([, s]) => s !== "not installed").map(([p, s]) =>
       `<div>${p === "local" ? "local AI" : p}: <span class="${s === "ready" || s === "off" ? "ok" : "bad"}">${s}</span></div>`);
     const p = r.providers || {};
-    const noKey = !(p.gemini === "ready" || p.groq === "ready" || String(p.gemini || "").startsWith("limit") || String(p.groq || "").startsWith("limit"));
+    const noKey = !(p.gemini === "ready" || p.groq === "ready" || p.groq === "off" || String(p.gemini || "").startsWith("limit") || String(p.groq || "").startsWith("limit"));
     const u = r.usage || {};
     const gUsed = u.gemini || 0, gLim = u.gemini_limit || 500;
     const usage = `<div class="usage"><b>Today</b>: ${u.pages || 0} pages translated` +

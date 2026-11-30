@@ -73,6 +73,7 @@ class TranslateRequest(BaseModel):
     backup: bool = False  # AI limit khatam ho to backup translator (popup switch)
     gemini: bool | None = None  # popup switch: Gemini chalaye (None = purana extension, jaisa hai waisa)
     local: bool | None = None   # popup switch: PC par local AI (Ollama)
+    groq: bool | None = None    # popup switch: Groq
 
 
 def download_image(url, referer):
@@ -96,7 +97,9 @@ def download_image(url, referer):
 
 
 @app.get("/health")
-async def health(gemini: int = None, local: int = None):
+async def health(gemini: int = None, local: int = None, groq: int = None):
+    if groq is not None:
+        llm.PREFS["groq"] = bool(groq)
     if gemini is not None:  # popup ke switch: status turant sahi dikhe
         llm.PREFS["gemini"] = bool(gemini)
     if local is not None:
@@ -206,6 +209,8 @@ async def translate(req: TranslateRequest):
             return {"error": "image ya src nahi mila"}
         if req.gemini is not None:
             llm.PREFS["gemini"] = req.gemini
+        if req.groq is not None:
+            llm.PREFS["groq"] = req.groq
         if req.local is not None:
             llm.PREFS["local"] = req.local
         nb = lambda xs: [base64.b64decode(x.split(",", 1)[-1]) for x in xs] or None
