@@ -57,17 +57,17 @@ isliye Hindi mein gender sahi aata hai: ladki bole to *"मैं थक गई"
 
 | Feature | Details |
 |---|---|
-| **Casual Hindi** | Official Hindi dub jaisi bolchaal ki Hindi: shabd-dar-shabd nahi, matlab aur ehsaas, rozmarra ke shabdon ke saath. Pehle Gemini Flash chalta hai, aur har series ki kahani ka chhota saar context ke liye yaad rehta hai |
+| **Casual Hindi** | Official Hindi dub jaisi bolchaal ki Hindi: shabd-dar-shabd nahi, matlab aur ehsaas, rozmarra ke shabdon ke saath. Har translation ke baad lagbhag 280 kitabi shabd / phrase roz wale shabdon se badalte hain (यदि → अगर, असंभव → नामुमकिन), 1 ms se kam mein. Pehle Gemini Flash chalta hai, aur har series ki kahani ka chhota saar context ke liye yaad rehta hai |
 | **Gender ke hisaab se** | AI page ki image dekhta hai, isliye verb bolne wale aur sunne wale ke gender se match karte hain |
 | **Character memory** | Har series mein characters ka gender, unke naam ki Hindi spelling aur pichhli 8 lines yaad rakhta hai (`memory.json`), isliye naam har page par ek jaisa likha jaata hai |
 | **4 languages** | Japanese, Korean, Chinese (Simplified / Traditional) aur English, auto-detect ke saath; do pages milne par series ke liye lock |
 | **Har language ka achha OCR** | Windows 11 OCR, Korean aur Chinese ke liye PaddleOCR v5, Japanese ke liye manga-ocr (khada text, furigana) |
 | **ML bubble detection** | RT-DETR model bubbles, bubble ke andar ka text aur art ke upar ka text pehchanta hai, GPU par ~0.1 s per page |
-| **Saaf typesetting** | Sirf text ke pixel mitata hai; art ke upar ka text letter-letter mask hokar manga par tuned LaMa model se wapas banta hai; Hindi comic font mein bubble ki shape mein, jitni badi fit ho, barabar lambi lines mein |
+| **Saaf typesetting** | Sirf text ke pixel mitata hai; art ke upar ka text letter-letter mask hokar manga par tuned LaMa model se wapas banta hai; tight text box ke aas-paas bache letter ke tukde bhi bubble ke andar saaf; Hindi comic font mein bubble ki asli shape (chaukor, tircha ya oval) mein, jitni badi fit ho, barabar lambi lines mein |
 | **Asli text ka rang** | Laal text laal hi rehta hai, gehre bubble ka safed text safed; lines ke rang alag hon to har Hindi line ko apna rang |
 | **Tircha text** | Tircha likha text (game window, chat box) pakda jaata hai aur Hindi usi angle par likhi jaati hai |
 | **Chat ka username wahi** | Chat ya game box mein message ke upar rangeen username ho to wo original jaisa rehta hai, Hindi uske neeche message ke rang mein |
-| **PC par local AI** | AI4Bharat IndicTrans2 (200M, CTranslate2) English se Hindi: koi roz ki limit nahi, internet nahi, CPU par ek page 1 s se kam. Sirf English pages, Hindi thodi saadi, image se gender nahi. Gemini busy ho, limit khatam ho ya popup se band ho tab chalta hai |
+| **PC par local AI** | AI4Bharat IndicTrans2 (200M, CTranslate2) English se Hindi: koi roz ki limit nahi, internet nahi, CPU par ek page 1 s se kam. Sirf English pages, image se gender nahi; iska kitabi आप kriya ke saath bolchaal wala तुम ban jaata hai. Gemini busy ho, limit khatam ho ya popup se band ho tab chalta hai |
 | **Panel ke kram mein padhna** | Bubble panel-panel padhe jaate hain (Japanese mein daayen se baayen), taaki AI ko lines kahani ke kram mein milen |
 | **Style ke hisaab se font** | AI har bubble ka style batata hai aur Hindi usi jaise font mein: chillane par mota, dheere bolne par patla, sochne par haath ki likhawat, narration box mein saaf, darawne ya shaahi text ke liye sajawati |
 | **Dhundhla text bhi waisa hi** | Original text dhundhla ho to Hindi bhi utni hi dhundhli |
@@ -297,6 +297,7 @@ manga-translator/
 │   ├── detector.py            # RT-DETR bubble / text detector (ONNX, DirectML GPU)
 │   ├── inpaint.py             # manga LaMa inpainting, text mask
 │   ├── render.py              # mitana, text ka rang, Hindi fit karke likhna
+│   ├── casual.py              # kitabi Hindi -> bolchaal Hindi shabd-list
 │   ├── llm.py                 # prompt, batcher, Gemini / Groq, keys ki baari, limit, memory, usage
 │   ├── backup_api.py          # backup translator (sirf English)
 │   ├── nllb.py                # optional offline NLLB
@@ -468,6 +469,7 @@ Debug ke liye server log mein har page ki language, kaunsa provider chala aur ha
 - [x] Panel-panel padhne ka kram, LaMa GPU par
 - [x] Tircha text, har line ka rang aur chat username wahi
 - [x] Local AI (IndicTrans2 English se Hindi, Gemma / Ollama ki jagah) aur popup mein Gemini / Local AI ke switch
+- [x] Bolchaal wali Hindi ki shabd-list, lambe webtoon page 20% chadhe tukdon mein detect, kachra OCR ko Gemini image se padhe, bubble ki asli shape mein fit
 
 ## License
 

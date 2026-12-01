@@ -57,17 +57,17 @@ uses the correct gender: a girl says *"मैं थक गई"*, a boy says *"�
 
 | Feature | Details |
 |---|---|
-| **Casual Hindi** | Natural spoken Hindi like an official Hindi dub: the meaning and feeling, not word by word, with everyday words and fillers. Gemini Flash goes first, and a short story-so-far summary is kept per series for context |
+| **Casual Hindi** | Natural spoken Hindi like an official Hindi dub: the meaning and feeling, not word by word, with everyday words and fillers. A list of about 280 bookish words and phrases is swapped for everyday ones after every translation (यदि → अगर, असंभव → नामुमकिन), in under 1 ms. Gemini Flash goes first, and a short story-so-far summary is kept per series for context |
 | **Gender-aware** | The AI sees the page image, so verbs match the speaker and the person being addressed |
 | **Character memory** | Remembers each character's gender, the Hindi spelling of their name and the last 8 lines per series (`memory.json`), so a name is written the same way on every page |
 | **4 source languages** | Japanese, Korean, Chinese (Simplified / Traditional) and English, with auto-detect that is locked per series once two pages agree |
 | **Strong OCR per language** | Windows 11 OCR, PaddleOCR v5 for Korean and Chinese, manga-ocr for Japanese (vertical text, furigana) |
 | **ML bubble detection** | An RT-DETR model finds bubbles, text inside bubbles and text on artwork, in about 0.1 s per page on the GPU |
-| **Clean typesetting** | Erases only the text pixels; text on artwork is masked letter by letter and rebuilt with a manga-tuned LaMa model; Hindi is fitted to the bubble shape in a comic-style font, as large as fits, with lines of even length |
+| **Clean typesetting** | Erases only the text pixels; text on artwork is masked letter by letter and rebuilt with a manga-tuned LaMa model; leftover letter fragments around tight text boxes are cleaned inside the bubble; Hindi is fitted to the real bubble shape (square, slanted or oval) in a comic-style font, as large as fits, with lines of even length |
 | **Original text colour** | Red text stays red, white text in a dark bubble stays white; when lines have different colours, each Hindi line gets its own colour |
 | **Tilted text** | Text drawn at an angle (game windows, chat boxes) is detected and the Hindi is drawn at the same angle |
 | **Chat usernames kept** | In a chat or game box with a coloured username above the message, the username stays as in the original and the Hindi goes below it in the message colour |
-| **Local AI on your PC** | AI4Bharat IndicTrans2 (200M, CTranslate2) English to Hindi: no daily limit, no internet, under 1 s per page on the CPU. English pages only, plainer Hindi, no gender from the image. Used when Gemini is busy, out of limit or switched off in the popup |
+| **Local AI on your PC** | AI4Bharat IndicTrans2 (200M, CTranslate2) English to Hindi: no daily limit, no internet, under 1 s per page on the CPU. English pages only, no gender from the image; its formal आप is turned into casual तुम with matching verbs. Used when Gemini is busy, out of limit or switched off in the popup |
 | **Panel reading order** | Bubbles are read panel by panel (right to left for Japanese), so the AI gets the lines in story order |
 | **Font by style** | The AI tags each bubble's look and the Hindi uses a matching font: bold for shouting, light for whispers, handwritten for thoughts, clean for narration boxes, decorative for scary or royal text |
 | **Matches blurry text** | If the original text is blurred, the Hindi gets the same blur |
@@ -297,6 +297,7 @@ manga-translator/
 │   ├── detector.py            # RT-DETR bubble / text detector (ONNX, DirectML GPU)
 │   ├── inpaint.py             # manga-tuned LaMa inpainting, text masks
 │   ├── render.py              # erasing, text colour, fitting and drawing Hindi
+│   ├── casual.py              # bookish Hindi -> everyday Hindi word list
 │   ├── llm.py                 # prompt, batcher, Gemini / Groq, key rotation, limits, memory, usage
 │   ├── backup_api.py          # backup translator (English only)
 │   ├── nllb.py                # optional offline NLLB
@@ -469,6 +470,7 @@ gender (`m` / `f` / `u`). The original and translated versions of the last 40 pa
 - [x] Panel-by-panel reading order, LaMa on the GPU
 - [x] Tilted text, colour per line and chat usernames kept
 - [x] Local AI (IndicTrans2 English to Hindi, replaced Gemma / Ollama) and Gemini / Local AI switches in the popup
+- [x] Everyday Hindi word list, tall webtoon pages detected in overlapping slices, garbled OCR read from the image by Gemini, real bubble shape fitting
 
 ## License
 
