@@ -236,6 +236,7 @@ Rules:
   "I can't believe this..." -> "यकीन ही नहीं हो रहा..."
   "Leave me alone!" -> "मुझे अकेला छोड़ दो!"   "Shut up!" -> "चुप कर!"   "No way!" -> "हो ही नहीं सकता!"
   "That's not fair." -> "ये तो गलत है यार।"   "Thank goodness..." -> "शुक्र है..."   "Seriously?" -> "सच में?"
+  "Salmon...! And high-quality grilled salmon at that!!" -> "सैल्मन...! और वो भी एकदम बढ़िया ग्रिल्ड सैल्मन!!"   (bookish: "उच्च गुणवत्ता")
   "Don't get the wrong idea!" -> "ज़्यादा मत सोच!"   "As expected of you." -> "तुझसे यही उम्मीद थी।"
 - Verb and adjective gender MUST match the speaker: female speaker -> "मैं जा रही हूँ", "मैं थक गई"; male -> "मैं जा रहा हूँ", "मैं थक गया".
   Also match the gender of the person being addressed when Hindi needs it ("तू आ गई?" to a girl).
