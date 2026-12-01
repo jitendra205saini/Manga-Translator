@@ -90,6 +90,9 @@ HF_FILES = [
     ("monkt/paddleocr-onnx", "languages/korean/dict.txt", "paddleocr"),
     ("monkt/paddleocr-onnx", "languages/chinese/rec.onnx", "paddleocr"),
     ("monkt/paddleocr-onnx", "languages/chinese/dict.txt", "paddleocr"),
+    # English comic font (moti, ALL CAPS) wale bubble: Windows OCR adha padhta hai, ye poora
+    ("monkt/paddleocr-onnx", "languages/english/rec.onnx", "paddleocr"),
+    ("monkt/paddleocr-onnx", "languages/english/dict.txt", "paddleocr"),
 ]
 BALOO_URL = "https://github.com/google/fonts/raw/main/ofl/baloo2/Baloo2%5Bwght%5D.ttf"
 
@@ -108,6 +111,33 @@ def get_models():
         except Exception as e:
             print(f"[models] {name} fail ({e}). Internet check karke dobara chalao.")
             raise SystemExit(1)
+
+
+# Local AI: IndicTrans2 200M English -> Hindi (AI4Bharat, MIT), CTranslate2 format (~850 MB)
+IT2_REPO, IT2_DIR = "jitendra25/subsaathi-models", "translation/indictrans2-200m"
+IT2_FILES = ["config.json", "model.bin", "source_vocabulary.json", "target_vocabulary.json",
+             "vocab/model.SRC", "vocab/model.TGT"]
+
+
+def get_indictrans():
+    import shutil
+    from huggingface_hub import hf_hub_download
+    dst_dir = os.path.join(HERE, "models", "indictrans2")
+    for name in IT2_FILES:
+        dst = os.path.join(dst_dir, name)
+        if os.path.exists(dst):
+            continue
+        try:
+            print(f"[models] IndicTrans2 {name} download ho raha hai...")
+            tmp = os.path.join(HERE, "models", "_dl")  # HF cache mein dusri copy na bane
+            p = hf_hub_download(IT2_REPO, f"{IT2_DIR}/{name}", local_dir=tmp, token=False)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.replace(p, dst)
+        except Exception as e:
+            print(f"[models] IndicTrans2 {name} fail ({e}). Local AI ke bina chalega.")
+            return
+    shutil.rmtree(os.path.join(HERE, "models", "_dl"), ignore_errors=True)
+    print("[models] IndicTrans2 taiyaar")
 
 
 # bubble ke style ke hisaab se fonts (render.STYLE_FONTS), sab Google Fonts, SIL OFL
@@ -162,6 +192,7 @@ if __name__ == "__main__":
     get_comic_font()
     get_style_fonts()
     get_models()
+    get_indictrans()
     import sys
     if "--no-nllb" not in sys.argv:
         get_model()

@@ -10,7 +10,8 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DIR = os.path.join(HERE, "models", "paddleocr")
-LANG_DIR = {"ko": "korean", "zh_hans": "chinese", "zh_hant": "chinese"}  # English: Windows OCR behtar nikla
+LANG_DIR = {"ko": "korean", "zh_hans": "chinese", "zh_hant": "chinese", "en": "english"}
+# English: poore page ke liye Windows OCR, par moti comic font wale bubble translator._reocr_paddle se dobara
 DET_LIMIT = 1280          # lambi side isse badi ho to chhota karke dhundho
 REC_H = 48
 

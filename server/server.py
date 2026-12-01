@@ -72,7 +72,7 @@ class TranslateRequest(BaseModel):
     next_images: list[str] = []  # neeche wale tukde
     backup: bool = False  # AI limit khatam ho to backup translator (popup switch)
     gemini: bool | None = None  # popup switch: Gemini chalaye (None = purana extension, jaisa hai waisa)
-    local: bool | None = None   # popup switch: PC par local AI (Ollama)
+    local: bool | None = None   # popup switch: PC par local AI (IndicTrans2, English)
     groq: bool | None = None    # popup switch: Groq
 
 
@@ -112,7 +112,8 @@ async def health(gemini: int = None, local: int = None, groq: int = None):
         ver = ""
     has_backup = bool(llm.load_config().get("backup", {}).get("api_key"))
     return {"ok": True, "version": ver, "backup": has_backup, "gpu_lost": gpu_lost, "providers": llm.provider_status(),
-            "usage": llm.usage_today(), "gemini_keys": llm.key_status()}
+            "usage": llm.usage_today(), "gemini_keys": llm.key_status(),
+            "local_model": __import__("indictrans").NAME}
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -218,7 +219,7 @@ async def translate(req: TranslateRequest):
                                                nb(req.prev_images), nb(req.next_images), req.backup)
     except llm.GeminiBusy as e:
         print("[gemini] busy: page 30s baad dobara")
-        return {"error": str(e), "retry_after": 30}
+        return {"error": str(e), "retry_after": 30, "busy": True}
     except Exception as e:
         traceback.print_exc()
         wait = llm.limit_wait()

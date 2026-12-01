@@ -20,12 +20,11 @@ DEFAULT_CONFIG = {
     "gemini": {"api_key": "", "model": ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite", "gemini-flash-latest"]},  # har model ki din ki limit alag: ek khatam to agla
     "groq": {"api_key": "", "model": ["qwen/qwen3.8-27b", "openai/gpt-oss-120b"],
              "vision_models": ["qwen/qwen3.8-27b"]},
-    "local": {"url": "http://127.0.0.1:11434", "model": "gemma3:4b"},  # Ollama: PC par, bina limit
     "image_max_side": 1024,
 }
 
 # popup ke switch (har request ke saath aate hain): Gemini chalaye ya nahi, local AI chalaye ya nahi
-PREFS = {"gemini": True, "local": True, "groq": True}  # local: Gemini busy / limit par PC wala model (Ollama na ho to chhod deta)
+PREFS = {"gemini": True, "local": True, "groq": True}  # local: Gemini busy / limit par PC wala IndicTrans2 (English pages)
 
 LANG_NAMES = {"ja": "Japanese", "ko": "Korean", "zh_hans": "Chinese",
               "zh_hant": "Chinese", "en": "English"}
@@ -452,6 +451,12 @@ def key_status(cfg=None):
 def call_gemini(cfg, prompt, img_b64):
     keys = gemini_keys(cfg)
     now = time.time()
+    models = cfg["gemini"]["model"] if isinstance(cfg["gemini"]["model"], list) else [cfg["gemini"]["model"]]
+    gone = lambda m: _gemini_busy.get(m, 0) > now or m in _gemini_dead or         all(_km_day.get((k, m), 0) > now for k in keys)  # bheed mein, ya har key par aaj khatam
+    if models and keys and all(gone(m) for m in models) and any(_gemini_busy.get(m, 0) > now for m in models):
+        # Google ki bheed har key par ek saath: 70 s keys ghumane ki jagah turant agla (local / Groq)
+        _gem_busy_at[0] = now
+        raise RuntimeError("gemini: sab models par Google ki bheed, thodi der baad")
     order = [k for k in keys if _gkey_rest.get(k, 0) <= now]
     if order:  # baari-baari: load saari keys par bante, ek hi key par minute ki limit na lage
         _rr[0] = (_rr[0] + 1) % len(order)
@@ -567,6 +572,12 @@ def _gemini_one(cfg, key, nkeys, prompt, img_b64, deadline=None):
             _gemini_dead.add(model)
             continue
         if r.status_code == 429:
+            q = re.findall(r'"quotaId":\s*"([^"]+)"', r.text)
+            if not q:  # "Resource has been exhausted" bina quota: Google ki bheed, key ki limit nahi
+                last = f"{model}: HTTP 429 bheed"
+                _gemini_busy[model] = time.time() + 60  # har key par yahi model bhara: 1 min sab keys ke liye peeche
+                tried.append(last)
+                continue
             last = f"{model}: limit"
             tried.append(last)
             limited += 1
@@ -638,82 +649,21 @@ def call_groq(cfg, prompt, img_b64, prompt_txt=None):
     raise RuntimeError(f"groq: {last}")
 
 
-def build_local_prompt(pages, memory):
-    """Chhote local model ke liye chhota, seedha prompt (Gemini wala lamba prompt use bhatkata hai)."""
-    lines, i = [], 0
-    for _, gs in pages:
-        for g in gs:
-            i += 1
-            lines.append({"id": i, "en": " ".join(str(g["text"] or "").split())})
-    names = memory.get("names", {})
-    known = ", ".join(f"{n} = {h}" for n, h in names.items()) or "none"
-    chars = ", ".join(f"{n} ({'female' if v == 'f' else 'male'})" for n, v in memory.get("characters", {}).items()) or "none"
-    return f"""Translate each English comic line into casual spoken Hindi (Devanagari), like a Hindi cartoon dub.
-Rules:
-- Write ONLY in Hindi Devanagari script (no Roman/English letters for Hindi words, no Bengali or other scripts).
-- Translate ONLY the given line, keep its full meaning. Never invent or repeat other lines, never add names that are not in the line.
-- The English comes from OCR and may have typos (1 = I, Rt's = It's, Pon't = Don't): fix them silently.
-- Use tu/tum and everyday words, not formal Hindi. Keep names as names.
-- Verb gender: use the speaker's gender if you can tell (names, he/she), else male.
-- If a line is only a sound or noise, give a short Hindi sound word.
-Known characters: {chars}. Name spellings: {known}.
-
-Lines:
-{json.dumps(lines, ensure_ascii=False)}
-
-Reply ONLY with JSON: {{"lines": [{{"id": 1, "hi": "..."}}, ...]}} with one entry for every id."""
-
-
-_OTHER_INDIC = re.compile(r"[ঀ-෿]")  # Bangla, Gurmukhi, Tamil... (Devanagari nahi)
-
-
-def local_bad(h):
-    """Local model ki galat lipi wali line: dusri Indian lipi, ya Hindi Roman mein (Devanagari kam)."""
-    h = strip_marks(h or "")
-    if not h.strip():
-        return False
-    deva = len(re.findall(r"[ऀ-ॿ]", h))
-    latin = len(re.findall(r"[A-Za-z]", h))
-    return bool(_OTHER_INDIC.search(h)) or (latin > 6 and latin > deva)
-
-
-def local_fix(cfg, en, memory):
-    """Ek line ko akele dobara local se (chhota, ~1-2 s)."""
-    g = [{"text": en}]
-    raw = call_local(cfg, None, None, build_local_prompt([(None, g)], memory))
-    d = _parse_json(raw)
-    for l in d.get("lines", []):
-        h = clean_hi(l.get("hi", ""))
-        if h and not local_bad(h):
-            return h
-    return ""
-
-
-def call_local(cfg, prompt, img_b64, prompt_txt=None):
-    """PC par Ollama (Gemma): sirf text wala prompt, koi limit / token nahi."""
-    c = cfg.get("local", {})
-    url = (c.get("url") or "http://127.0.0.1:11434").rstrip("/")
-    try:
-        r = requests.post(url + "/api/chat", json={
-            "model": c.get("model") or "gemma3:4b", "stream": False, "format": "json", "keep_alive": "15m",
-            "options": {"temperature": 0.4, "num_ctx": 4096},
-            "messages": [{"role": "user", "content": prompt_txt or prompt}]}, timeout=(5, 120))
-    except requests.ConnectionError:
-        raise RuntimeError("local: Ollama nahi chal raha")
-    if r.status_code >= 400:
-        raise RuntimeError(f"local: HTTP {r.status_code} {r.text[:150]}")
-    return r.json()["message"]["content"]
+def call_local(cfg, groups):
+    """PC par IndicTrans2 (English -> Hindi): koi limit / internet nahi. Sirf English page."""
+    import indictrans
+    if not indictrans.available():
+        raise RuntimeError("local: IndicTrans2 model nahi mila")
+    texts = [" ".join(str(g.get("text") or "").split()) for g in groups]
+    if not any(indictrans.is_english(t) for t in texts if t):
+        raise RuntimeError("local: sirf English pages")
+    hi = indictrans.translate(texts)
+    return json.dumps({"lines": [{"id": i, "hi": h} for i, h in enumerate(hi, 1)]}, ensure_ascii=False)
 
 
 def local_status(cfg=None):
-    cfg = cfg or load_config()
-    try:
-        r = requests.get((cfg["local"].get("url") or "http://127.0.0.1:11434").rstrip("/") + "/api/tags", timeout=2)
-        names = [m.get("name", "") for m in r.json().get("models", [])]
-        want = cfg["local"].get("model") or "gemma3:4b"
-        return "ready" if any(n == want or n.startswith(want + ":") for n in names) else f"model {want} not downloaded"
-    except Exception:
-        return "Ollama not running"
+    import indictrans
+    return indictrans.status()
 
 
 PROVIDERS = {"gemini": call_gemini, "local": call_local, "groq": call_groq}
@@ -814,9 +764,8 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
                 start += len(gs)
         try:
             t = time.time()
-            if name == "local":
-                prompt_txt = build_local_prompt(page_list, memory)
-            raw = (PROVIDERS[name](cfg, prompt, imgs, prompt_txt) if name in ("groq", "local")
+            raw = (call_local(cfg, all_groups) if name == "local"
+                   else PROVIDERS[name](cfg, prompt, imgs, prompt_txt) if name == "groq"
                    else PROVIDERS[name](cfg, prompt, imgs))
             data = _parse_json(raw)
             by_id = {int(l["id"]): l for l in data.get("lines", []) if "id" in l}
@@ -826,13 +775,6 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
                 data = _parse_json(PROVIDERS[name](cfg, prompt_txt, None, prompt_txt))
                 by_id = {int(l["id"]): l for l in data.get("lines", []) if "id" in l}
             hindi = [clean_hi(by_id.get(i, {}).get("hi", "")) for i in range(1, total + 1)]
-            if name == "local":  # galat lipi wali line: akele ek baar dobara, phir bhi galat to us lipi ke akshar hatao
-                for j, h in enumerate(hindi):
-                    if local_bad(h) and all_groups[j].get("text"):
-                        try:
-                            hindi[j] = local_fix(cfg, all_groups[j]["text"], memory) or _OTHER_INDIC.sub("", h)
-                        except Exception as e:
-                            print("[local] line fix fail:", e)
             update_memory(key, data.get("characters"), [])
             hindi = [fix_names(h, key) for h in hindi]
             # SFX ka nishaan: render isse bada comic style mein likhta hai

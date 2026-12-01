@@ -72,7 +72,7 @@ const $ = (id) => document.getElementById(id);
       $("prog").style.display = "block";
       $("progbar").style.width = Math.round(100 * p.done / p.total) + "%";
       $("progtxt").textContent = p.done >= p.total ? `Chapter done: ${p.done} pages` :
-        `${p.done} / ${p.total} pages translated` + (p.limitMin ? ` — AI free limit over, resumes in ~${p.limitMin} min` : p.failed ? ` (${p.failed} will retry)` : "");
+        `${p.done} / ${p.total} pages translated` + (p.limitMin ? (p.limitBusy ? ` — Google AI busy, retrying in ~${p.limitMin} min` : ` — AI free limit over, resumes in ~${p.limitMin} min`) : p.failed ? ` (${p.failed} will retry)` : "");
     } catch (e) { $("prog").style.display = "none"; }
   }
   progress();
@@ -95,7 +95,8 @@ const $ = (id) => document.getElementById(id);
   try {
     const r = await (await fetch(`http://127.0.0.1:47391/health?gemini=${$("gem").checked ? 1 : 0}&local=${$("loc").checked ? 1 : 0}&groq=${$("grq").checked ? 1 : 0}`)).json();
     const lines = Object.entries(r.providers || {}).filter(([, s]) => s !== "not installed").map(([p, s]) =>
-      `<div>${p === "local" ? "local AI" : p}: <span class="${s === "ready" || s === "off" ? "ok" : "bad"}">${s}</span></div>`);
+      `<div>${p === "local" ? "local AI (" + (r.local_model || "IndicTrans2") + ")" : p}: <span class="${s === "ready" || s === "off" ? "ok" : "bad"}">${s}</span></div>`);
+    if (r.local_model) $("locname").textContent = r.local_model;
     const p = r.providers || {};
     const noKey = !(p.gemini === "ready" || p.groq === "ready" || p.groq === "off" || String(p.gemini || "").startsWith("limit") || String(p.groq || "").startsWith("limit"));
     const u = r.usage || {};

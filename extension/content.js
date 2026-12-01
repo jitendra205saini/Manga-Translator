@@ -157,10 +157,11 @@
   // ---------- loading parda: user ko dikhe ki page translate ho raha hai ----------
   const badges = new Map();
   let styled = false;
-  let limitUntil = 0;
+  let limitUntil = 0, limitBusy = false;
   function limitText() {
-    const m = Math.max(1, Math.ceil((limitUntil - Date.now()) / 60000));
-    return `AI ki free limit khatam — ~${m} min baad apne aap`;
+    const s = Math.max(1, Math.ceil((limitUntil - Date.now()) / 1000));
+    if (limitBusy) return `Google AI abhi busy — ${s < 60 ? s + " sec" : Math.ceil(s / 60) + " min"} mein dobara`;
+    return `AI ki free limit khatam — ~${Math.ceil(s / 60)} min baad apne aap`;
   }
   setInterval(() => {
     if (limitUntil > Date.now()) for (const [img, el] of badges) if (el.classList.contains("limit")) el.querySelector("span").textContent = limitText();
@@ -382,6 +383,7 @@
       } else if (res && res.retry_after) {
         // AI ki free limit khatam: page par saaf batao, limit khulte hi apne aap (tries nahi ginte)
         limitUntil = Math.max(limitUntil, Date.now() + res.retry_after * 1000);
+        limitBusy = !!res.busy;
         badge(img, "limit");
         setTimeout(() => { seen.delete(img); if (on && !img.dataset.mtDone) enqueue(img); }, res.retry_after * 1000 + 3000);
       } else if (res && res.error) {
@@ -471,7 +473,7 @@
     }
     if (msg.type === "progress") {
       const done = [...originals.keys()].filter((i) => i.isConnected).length;
-      sendResponse({ done, total: done + badges.size + gaveUp.size, failed: gaveUp.size, limitMin: limitUntil > Date.now() ? Math.ceil((limitUntil - Date.now()) / 60000) : 0 });
+      sendResponse({ done, total: done + badges.size + gaveUp.size, failed: gaveUp.size, limitMin: limitUntil > Date.now() ? Math.ceil((limitUntil - Date.now()) / 60000) : 0, limitBusy });
       return;
     }
     if (msg.type === "toggleOriginal") {

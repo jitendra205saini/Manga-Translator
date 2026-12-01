@@ -67,7 +67,7 @@ uses the correct gender: a girl says *"मैं थक गई"*, a boy says *"�
 | **Original text colour** | Red text stays red, white text in a dark bubble stays white; when lines have different colours, each Hindi line gets its own colour |
 | **Tilted text** | Text drawn at an angle (game windows, chat boxes) is detected and the Hindi is drawn at the same angle |
 | **Chat usernames kept** | In a chat or game box with a coloured username above the message, the username stays as in the original and the Hindi goes below it in the message colour |
-| **Local AI on your PC** | Optional Gemma 3 4B through Ollama: no daily limit, no internet, about 4-6 s per page. Used when Gemini is busy, out of limit or switched off in the popup |
+| **Local AI on your PC** | AI4Bharat IndicTrans2 (200M, CTranslate2) English to Hindi: no daily limit, no internet, under 1 s per page on the CPU. English pages only, plainer Hindi, no gender from the image. Used when Gemini is busy, out of limit or switched off in the popup |
 | **Panel reading order** | Bubbles are read panel by panel (right to left for Japanese), so the AI gets the lines in story order |
 | **Font by style** | The AI tags each bubble's look and the Hindi uses a matching font: bold for shouting, light for whispers, handwritten for thoughts, clean for narration boxes, decorative for scary or royal text |
 | **Matches blurry text** | If the original text is blurred, the Hindi gets the same blur |
@@ -78,7 +78,7 @@ uses the correct gender: a girl says *"मैं थक गई"*, a boy says *"�
 | **Translate again** | Right-click a page and choose **Translate this page again** to skip the cache |
 | **Saves free quota** | Up to 6 pages in one AI request, requests paced under the free per-minute limits, and a disk cache so re-opened chapters cost nothing |
 | **Several Gemini keys** | Add more than one key, separated by commas; a key that hits its limit rests and the next one is used |
-| **Fallback chain** | Gemini → local AI (Gemma on your PC) → Groq (vision model, also sees the image) → optional backup translator → local NLLB, so reading rarely stops |
+| **Fallback chain** | Gemini → local AI (IndicTrans2 on your PC) → Groq (vision model, also sees the image) → optional backup translator → local NLLB, so reading rarely stops |
 | **Backup translator** | Popup switch: when every AI limit is used up, English pages are translated by an IndicTrans2 web API. Not cached, so the AI redoes them later |
 | **Clear limit messages** | When every free AI limit is used up, each page shows when it will resume and continues on its own |
 | **Helpful popup** | Progress, today's usage, when Google resets the daily limit, extension and server versions, and "Server starting…" while the server boots |
@@ -117,7 +117,7 @@ flowchart LR
         DISK[("config.json · memory.json<br/>usage.json · cache/ · models/<br/>never uploaded")]
         TRAY --> SV
         SV <--> DISK
-        OLL["Ollama, local AI<br/>Gemma 3 4B · no limit"]
+        OLL["Local AI<br/>IndicTrans2 200M · no limit"]
     end
     subgraph NET["Internet"]
         SITE["Manga website"]
@@ -202,7 +202,7 @@ flowchart TD
     PC --> FM{"Fast mode?"}
     FM -->|"no"| GM["Gemini<br/>6 keys × 5 models<br/>see the next diagram"]
     FM -->|"yes: Flash-Lite models first"| GM
-    GM -->|"busy, every key resting<br/>or switched off"| LC["Local AI on this PC<br/>Ollama · Gemma 3 4B<br/>short prompt · ~4-6 s"]
+    GM -->|"busy, every key resting<br/>or switched off"| LC["Local AI on this PC<br/>IndicTrans2 · English pages<br/>CPU · under 1 s"]
     LC -->|"off or not running"| GQ["Groq vision model"]
     LC --> CK
     GM --> CK{"Answer usable?<br/>every line · no Urdu script<br/>no English left"}
@@ -468,7 +468,7 @@ gender (`m` / `f` / `u`). The original and translated versions of the last 40 pa
 - [x] Better text size and balanced line breaks in small bubbles
 - [x] Panel-by-panel reading order, LaMa on the GPU
 - [x] Tilted text, colour per line and chat usernames kept
-- [x] Local AI (Ollama + Gemma 3 4B) and Gemini / Local AI switches in the popup
+- [x] Local AI (IndicTrans2 English to Hindi, replaced Gemma / Ollama) and Gemini / Local AI switches in the popup
 
 ## License
 

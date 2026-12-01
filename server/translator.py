@@ -44,7 +44,7 @@ async def _ocr(img, lang):
         return await recognize_lines(img, lang)
     except OcrLanguageMissing as e:
         # Windows mein Korean/Chinese pack nahi: PaddleOCR se pehchano
-        if paddle_ocr.available(lang):
+        if lang != "en" and paddle_ocr.available(lang):
             return await asyncio.to_thread(paddle_ocr.recognize, img, lang)
         print("[warn]", e)
         return None
@@ -104,6 +104,67 @@ def _area(b):
     return max(1, (b[2] - b[0]) * (b[3] - b[1]))
 
 
+def _letters(t):
+    return len(re.findall(r"[A-Za-z]", t or ""))
+
+
+def _reocr_paddle(img, groups):
+    """Moti comic font ("ARE YOU THE GREAT BLACK DRAGON", "I WAS REALLY WORRIED") Windows OCR adha / kachra
+    padhta hai; PaddleOCR English bubble kaat kar sahi padhta hai. Har English bubble par dono mein jo zyada
+    asli akshar de (ya Windows wala kachra ho) wahi lo."""
+    if not paddle_ocr.available("en"):
+        return
+    for g in groups:
+        if g["kind"] != "bubble":
+            continue
+        x0, y0, x1, y1 = [int(v) for v in g["box"]]
+        x0, y0 = max(0, x0 - 8), max(0, y0 - 8)
+        x1, y1 = min(img.width, x1 + 8), min(img.height, y1 + 8)
+        if x1 - x0 < 16 or y1 - y0 < 12:
+            continue
+        try:
+            ls = paddle_ocr.recognize(img.crop((x0, y0, x1, y1)), "en")
+        except Exception as e:
+            print("[reocr] paddle fail:", e)
+            return
+        ls = [l for l in ls if _letters(l.get("text"))]
+        if not ls:
+            continue
+        old = g["text"] or ""
+        junk = not old.strip() or "€" in old or not backup_api.clean(old)
+        new = " ".join(l["text"] for l in ls)
+        if not (junk or _letters(new) >= _letters(old) * 0.85):  # bubble crop par Paddle aksar behtar
+            continue
+        for l in ls:
+            b = l["box"]
+            l["box"] = (b[0] + x0, b[1] + y0, b[2] + x0, b[3] + y0)
+        ls.sort(key=lambda l: (l["box"][1], l["box"][0]))
+        g["lines"] = ls
+        g["text"] = _fix_english(new)
+        g["thickness"] = statistics.median([_thick(l["box"]) for l in ls])
+        print(f"[reocr] {old[:30]!r} -> {g['text'][:40]!r}")
+
+
+def _merge_same_bubble(groups, lang):
+    """Ek bubble mein detector ne text ke do tukde diye (jaise alag font wali "WAS REALLY WORRIED!"):
+    alag-alag render hone par doosra tukda chhota aur bubble ke kone mein aata. Paas wale tukde ek karo."""
+    if lang in CJK_LANGS:
+        return groups
+    out = []
+    for g in sorted(groups, key=lambda g: g["box"][1]):
+        p = next((o for o in out if o["bbox"] and g["bbox"] == o["bbox"] and g["kind"] == "bubble"), None)
+        gap = g["box"][1] - p["box"][3] if p else 0
+        if p and gap < 4 * max(p["thickness"], g["thickness"]):
+            b, c = p["box"], g["box"]
+            p["box"] = (min(b[0], c[0]), min(b[1], c[1]), max(b[2], c[2]), max(b[3], c[3]))
+            p["lines"] = p["lines"] + g["lines"]
+            p["text"] = " ".join(t for t in (p["text"], g["text"]) if t)
+            p["thickness"] = statistics.median([_thick(l["box"]) for l in p["lines"]]) if p["lines"] else p["thickness"]
+            continue
+        out.append(g)
+    return out
+
+
 def ml_groups(img, lines, lang, dets=None):
     """ML detector se text regions; OCR lines unme baanto. Region ka OCR na mile to AI image se padhega."""
     dets = detector.detect(img) if dets is None else dets
@@ -141,6 +202,23 @@ def ml_groups(img, lines, lang, dets=None):
         th = statistics.median([_thick(l["box"]) for l in mine]) if mine else             max(16, min(40, min(box[2] - box[0], box[3] - box[1]) / 3))
         groups.append({"lines": mine, "text": text, "box": box, "bbox": bbox,
                        "kind": "bubble" if bbox else "free", "vertical": False, "thickness": th})
+    if lang not in CJK_LANGS:
+        # detector ke text box se chhooti OCR line (bubble ki beech wali line): warna na mitti na translate hoti.
+        # jis bubble ke andar hai, usi ke group mein jodo
+        used = {id(l) for g in groups for l in g["lines"]}
+        for l in lines:
+            if id(l) in used or not str(l.get("text", "")).strip():
+                continue
+            g = next((g for g in groups if g["bbox"] and _center_in(l["box"], g["bbox"], pad=0)), None)
+            if g is None:
+                continue
+            g["lines"] = sorted(g["lines"] + [l], key=lambda x: (x["box"][1], x["box"][0]))
+            b, c = g["box"], l["box"]
+            g["box"] = (min(b[0], c[0]), min(b[1], c[1]), max(b[2], c[2]), max(b[3], c[3]))
+            g["text"] = _fix_english(" ".join(x["text"] for x in g["lines"])) if lang == "en" else \
+                " ".join(x["text"] for x in g["lines"])
+            used.add(id(l))
+    groups = _merge_same_bubble(groups, lang)
     # padhne ka order: pehle panel (manga ke khaane), phir panel ke andar upar se neeche
     rtl = lang == "ja"
     try:
@@ -353,6 +431,12 @@ def url_cached(url, lang_choice="Auto"):
 _inflight = {}  # key -> Future: ek hi page do baar aaye (prefetch + asli) to ek hi baar translate
 
 
+def _cacheable(result):
+    """Backup / NLLB / (Gemini chalu ho to) local wala page yaad mat rakho: baad mein Gemini se achha banega."""
+    p = result.get("provider")
+    return p not in ("nllb", "none", "backup") and not (p == "local" and llm.PREFS.get("gemini", True))
+
+
 async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="", fresh=False,
                          prev_raws=None, next_raws=None, backup=False):
     key = hashlib.md5(raw).hexdigest() + "_" + lang_choice + "_" + CACHE_VERSION
@@ -384,7 +468,7 @@ async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="
         raise
     finally:
         _inflight.pop(key, None)
-    if ukey and result.get("image"):
+    if ukey and result.get("image") and (_cacheable(result) or result.get("provider") == "none"):  # backup / local ka kachcha page URL se bhi yaad na rahe
         _cache[ukey] = result
         _disk_put(ukey, result)
     return result
@@ -490,7 +574,7 @@ async def _translate_page(raw, key, lang_choice, page_url, fast, prev_raws=None,
             if len(votes) >= 2 and votes[-1] == votes[-2]:
                 _series_lang[skey] = lang
         # Korean / Chinese: PaddleOCR v5 Windows OCR se kaafi sahi padhta hai (language pehchanne ke baad)
-        if paddle_ocr.available(lang):
+        if lang != "en" and paddle_ocr.available(lang):
             try:
                 lines = await asyncio.to_thread(paddle_ocr.recognize, img, lang) or lines
             except Exception as e:
@@ -499,6 +583,8 @@ async def _translate_page(raw, key, lang_choice, page_url, fast, prev_raws=None,
         if not detector.available():
             raise RuntimeError("Bubble detector model nahi mila. Installer / SETUP.bat dobara chalao.")
         groups, lang = await asyncio.to_thread(ml_groups, img, lines, lang, dets)
+        if lang == "en":
+            await asyncio.to_thread(_reocr_paddle, img, groups)
         if lang == "ja" and lang_choice not in VALID_LANGS:
             _series_lang[skey] = "ja"
     if L or R:
@@ -561,8 +647,7 @@ async def _translate_page(raw, key, lang_choice, page_url, fast, prev_raws=None,
 
     print(f"[translate] {img.size} lang={lang} via={result.get('provider', '-')} bubbles={result['bubbles']} "
           f"{time.time() - t0:.1f}s (ocr {t_ocr:.1f}s)")
-    if result.get("provider") not in ("nllb", "none", "backup") and not (
-            result.get("provider") == "local" and llm.PREFS.get("gemini", True)):  # Gemini chalu: local wala page baad mein Gemini se  # backup ka result cache nahi: limit khulne par AI se achha  # NLLB backup wala result cache nahi, taaki baad mein AI se dobara ho
+    if _cacheable(result):
         _cache[key] = result
         if result.get("image"):
             await asyncio.to_thread(_disk_put, key, result)

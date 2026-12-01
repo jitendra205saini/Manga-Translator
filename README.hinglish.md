@@ -67,7 +67,7 @@ isliye Hindi mein gender sahi aata hai: ladki bole to *"मैं थक गई"
 | **Asli text ka rang** | Laal text laal hi rehta hai, gehre bubble ka safed text safed; lines ke rang alag hon to har Hindi line ko apna rang |
 | **Tircha text** | Tircha likha text (game window, chat box) pakda jaata hai aur Hindi usi angle par likhi jaati hai |
 | **Chat ka username wahi** | Chat ya game box mein message ke upar rangeen username ho to wo original jaisa rehta hai, Hindi uske neeche message ke rang mein |
-| **PC par local AI** | Ollama se Gemma 3 4B (optional): koi roz ki limit nahi, internet nahi, ek page ~4-6 s. Gemini busy ho, limit khatam ho ya popup se band ho tab chalta hai |
+| **PC par local AI** | AI4Bharat IndicTrans2 (200M, CTranslate2) English se Hindi: koi roz ki limit nahi, internet nahi, CPU par ek page 1 s se kam. Sirf English pages, Hindi thodi saadi, image se gender nahi. Gemini busy ho, limit khatam ho ya popup se band ho tab chalta hai |
 | **Panel ke kram mein padhna** | Bubble panel-panel padhe jaate hain (Japanese mein daayen se baayen), taaki AI ko lines kahani ke kram mein milen |
 | **Style ke hisaab se font** | AI har bubble ka style batata hai aur Hindi usi jaise font mein: chillane par mota, dheere bolne par patla, sochne par haath ki likhawat, narration box mein saaf, darawne ya shaahi text ke liye sajawati |
 | **Dhundhla text bhi waisa hi** | Original text dhundhla ho to Hindi bhi utni hi dhundhli |
@@ -78,7 +78,7 @@ isliye Hindi mein gender sahi aata hai: ladki bole to *"मैं थक गई"
 | **Dobara translate** | Page par right-click karke **Translate this page again**, cache chhod ke naya anuvaad |
 | **Free limit bachata hai** | Ek AI request mein 6 pages tak, free per-minute limit ke andar pacing, aur disk cache, isliye dobara khole chapter muft |
 | **Kai Gemini keys** | Comma laga ke ek se zyada key daalo. Jis key ki limit khatam ho wo ruk jaati hai aur agli chalti hai |
-| **Backup chain** | Gemini → local AI (PC par Gemma) → Groq (vision model, image bhi dekhta hai) → backup translator (switch se) → local NLLB, isliye padhna kam hi rukta hai |
+| **Backup chain** | Gemini → local AI (PC par IndicTrans2) → Groq (vision model, image bhi dekhta hai) → backup translator (switch se) → local NLLB, isliye padhna kam hi rukta hai |
 | **Backup translator** | Popup switch: saari AI limit khatam ho to English pages IndicTrans2 web API se. Cache nahi hota, isliye baad mein AI se dobara achha banta hai |
 | **Limit ka saaf message** | Saari free AI limit khatam ho to page par dikhta hai ki kab dobara shuru hoga, aur apne aap shuru hota hai |
 | **Kaam ka popup** | Progress, aaj ka use, Google ki daily limit kab reset hogi, extension aur server ka version, aur server chalu hote waqt "Server starting…" |
@@ -117,7 +117,7 @@ flowchart LR
         DISK[("config.json · memory.json<br/>usage.json · cache/ · models/<br/>kabhi upload nahi")]
         TRAY --> SV
         SV <--> DISK
-        OLL["Ollama, local AI<br/>Gemma 3 4B · koi limit nahi"]
+        OLL["Local AI<br/>IndicTrans2 200M · koi limit nahi"]
     end
     subgraph NET["Internet"]
         SITE["Manga website"]
@@ -202,7 +202,7 @@ flowchart TD
     PC --> FM{"Fast mode?"}
     FM -->|"nahi"| GM["Gemini<br/>6 keys × 5 models<br/>agla diagram dekho"]
     FM -->|"haan: Flash-Lite models pehle"| GM
-    GM -->|"busy, saari keys ruki<br/>ya switch band"| LC["PC par local AI<br/>Ollama · Gemma 3 4B<br/>chhota prompt · ~4-6 s"]
+    GM -->|"busy, saari keys ruki<br/>ya switch band"| LC["PC par local AI<br/>IndicTrans2 · English pages<br/>CPU · 1 s se kam"]
     LC -->|"band ya chalu nahi"| GQ["Groq vision model"]
     LC --> CK
     GM --> CK{"Jawab theek?<br/>har line · Urdu lipi nahi<br/>English nahi bachi"}
@@ -467,7 +467,7 @@ Debug ke liye server log mein har page ki language, kaunsa provider chala aur ha
 - [x] Chhote bubbles mein behtar text size aur barabar line todna
 - [x] Panel-panel padhne ka kram, LaMa GPU par
 - [x] Tircha text, har line ka rang aur chat username wahi
-- [x] Local AI (Ollama + Gemma 3 4B) aur popup mein Gemini / Local AI ke switch
+- [x] Local AI (IndicTrans2 English se Hindi, Gemma / Ollama ki jagah) aur popup mein Gemini / Local AI ke switch
 
 ## License
 
