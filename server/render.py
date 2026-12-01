@@ -349,6 +349,38 @@ def _drop_edge_blobs(m):
     return m
 
 
+def _bubble_shape(arr, bbox, bg):
+    """Bubble ki asli shape (chaukor, tircha, jude bubble ka apna hissa): bubble rang ka sabse bada
+    hissa jo beech mein hai, chhed (text) bhar ke. bbox ke size ka 0/1 mask, ya None."""
+    bx0, by0, bx1, by1 = bbox
+    bub = arr[by0:by1, bx0:bx1]
+    if bub.size == 0 or min(bub.shape[:2]) < 12:
+        return None
+    gray = cv2.cvtColor(bub, cv2.COLOR_RGB2GRAY).astype(np.int16)
+    same = (np.abs(gray - int(luminance(bg))) < 45).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(same, connectivity=4)
+    if n < 2:
+        return None
+    h, w = same.shape
+    c = lab[h // 4:h - h // 4, w // 4:w - w // 4]
+    cnt = np.bincount(c.ravel(), minlength=n)
+    cnt[0] = 0
+    k = int(cnt.argmax())
+    if cnt[k] == 0:
+        return None
+    comp = (lab == k).astype(np.uint8)
+    # bubble ke bahar ka safed page juda ho to component bbox ke kinaron tak phail jaata: tab mat lo
+    edge = comp[0].sum() + comp[-1].sum() + comp[:, 0].sum() + comp[:, -1].sum()
+    if edge > 0.5 * (2 * w + 2 * h):
+        return None
+    cs, _ = cv2.findContours(comp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    filled = np.zeros_like(comp)
+    cv2.drawContours(filled, [max(cs, key=cv2.contourArea)], -1, 1, -1)
+    if filled.sum() < 0.35 * h * w:
+        return None
+    return cv2.erode(filled, np.ones((3, 3), np.uint8), iterations=2)
+
+
 def erase_ml(img, groups):
     """Translation se pehle hi saare text mitao (AI ke jawab ke intezaar ke saath-saath chalta hai).
     Return (orig_arr, erased_arr, plans) - plans[i] = group i ke likhne ki jagah."""
@@ -373,9 +405,21 @@ def erase_ml(img, groups):
             m = inpaint.text_mask(arr, ebox, grow=3)
             if m is not None:
                 _erase(arr, ebox, m, bg, around=g["bbox"])
-            # Hindi: bubble ke andar ka oval, jo bubble ke rang ka ho
+            shape = _bubble_shape(arr, g["bbox"], bg)
+            if shape is not None:
+                # tight text box ke bahar bache letter ke tukde: bubble ke andar, text ke paas ke gehre pixel bhi mitao
+                gr = int(max(6, g["thickness"] * 1.2))
+                sx0, sy0 = max(bx0, ebox[0] - gr), max(by0, ebox[1] - gr)
+                sx1, sy1 = min(bx1, ebox[2] + gr), min(by1, ebox[3] + gr)
+                if sx1 > sx0 and sy1 > sy0:
+                    reg = arr[sy0:sy1, sx0:sx1]
+                    diff = np.abs(reg.astype(np.int16) - np.array(bg, np.int16)).max(axis=2) > 35
+                    sel = diff & shape[sy0 - by0:sy1 - by0, sx0 - bx0:sx1 - bx0].astype(bool)
+                    reg[cv2.dilate(sel.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+                        & shape[sy0 - by0:sy1 - by0, sx0 - bx0:sx1 - bx0].astype(bool)] = bg
+            # Hindi: bubble ki asli shape (mili to), warna andar ka oval
             bub = arr[by0:by1, bx0:bx1]
-            em = _ellipse_mask(bx1 - bx0, by1 - by0)
+            em = shape if shape is not None else _ellipse_mask(bx1 - bx0, by1 - by0)
             gray = cv2.cvtColor(bub, cv2.COLOR_RGB2GRAY).astype(np.int16)
             same = (np.abs(gray - int(luminance(bg))) < 60).astype(np.uint8)
             same = cv2.morphologyEx(same, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))

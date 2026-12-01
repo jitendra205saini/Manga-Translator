@@ -1,6 +1,7 @@
 # AI translator (Gemini / Groq): casual Hindi, speaker ke gender ke hisaab se.
 # Har page = 1 request. Limit khatam ho to agla provider, sab fail to NLLB.
 import base64
+import casual
 import io
 import json
 import os
@@ -162,6 +163,14 @@ def fix_names(text, key):
     return text
 
 
+def _ocr_junk(t):
+    try:
+        from backup_api import clean
+        return "€" in t or not clean(t)
+    except Exception:
+        return False
+
+
 # ---------- prompt ----------
 def build_prompt(pages, lang, memory, with_image):
     """pages = [(img_size, groups), ...] ek saath kai pages; ids poore batch mein lagataar."""
@@ -173,7 +182,11 @@ def build_prompt(pages, lang, memory, with_image):
             i += 1
             x0, y0, x1, y1 = g["box"]
             box = [round(x0 * 1000 / W), round(y0 * 1000 / H), round(x1 * 1000 / W), round(y1 * 1000 / H)]
-            item = {"id": i, "box": box, "text": g["text"] or "(OCR could not read this bubble: read it from the image)"}
+            t = g["text"] or ""
+            if t and lang == "en" and _ocr_junk(t):
+                # OCR ne kachra padha ("Sugvwe €"): AI ko kaho image se khud padhe, kachre par bharosa na kare
+                t = f"(OCR garbled: '{t[:40]}' - read the real text from the image)"
+            item = {"id": i, "box": box, "text": t or "(OCR could not read this bubble: read it from the image)"}
             if len(pages) > 1:
                 item["page"] = pno
             bubbles.append(item)
@@ -212,6 +225,8 @@ Previous lines (for context):
 Rules:
 - Write Hindi in Devanagari, the way young people actually talk in everyday life / Hindi anime dubs. NOT shuddh/bookish Hindi.
   Use common words people really say, including common English-origin words (जैसे: टाइम, प्लान, सॉरी, ओके, फ्रेंड, स्कूल) where natural.
+  NEVER use bookish words like कृपया, धन्यवाद, यदि, केवल, किंतु, परंतु, अवश्य, सहायता, प्रतीक्षा, आवश्यक, उत्तर, प्रश्न, मित्र, शत्रु, कार्य, क्षमा, पुनः.
+  Say instead: थैंक्स, अगर, बस, पर/लेकिन, ज़रूर, मदद, इंतज़ार, ज़रूरी, जवाब, सवाल, दोस्त, दुश्मन, काम, सॉरी, फिर से.
   Bad: "मैं इस कार्य को संपन्न करने की इच्छा रखता हूँ"  Good: "मैं ये काम करना चाहता हूँ"
   Write it like an official Hindi dub / a Hindi comic written in India, NOT a word-by-word translation.
   Translate the MEANING and feeling, use natural Hindi sentence order, idioms and fillers people really use
@@ -776,7 +791,7 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
                 by_id = {int(l["id"]): l for l in data.get("lines", []) if "id" in l}
             hindi = [clean_hi(by_id.get(i, {}).get("hi", "")) for i in range(1, total + 1)]
             update_memory(key, data.get("characters"), [])
-            hindi = [fix_names(h, key) for h in hindi]
+            hindi = [casual.casual(fix_names(h, key)) for h in hindi]  # kitabi shabd -> bolchaal
             # SFX ka nishaan: render isse bada comic style mein likhta hai
             hindi = [SFX_MARK + h if h and by_id.get(i, {}).get("sfx") is True else h
                      for i, h in zip(range(1, total + 1), hindi)]

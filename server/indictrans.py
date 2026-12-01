@@ -69,6 +69,7 @@ def _post(h):
     t = "".join(h).replace("▁", " ").strip()
     t = re.sub(r"\s+([,!?।.:;])", r"\1", t)
     t = re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"(?<=[ऀ-ॿ]) - (?=[ऀ-ॿ])", "-", t)  # "बहुत - बहुत" -> "बहुत-बहुत"
     return t[:-1] if t.endswith("।") and t.count("।") == 1 and len(t) < 40 else t  # chhoti bolchaal line par purna viram nahi
 
 
@@ -105,7 +106,7 @@ def translate(lines):
     toks = [["eng_Latn", "hin_Deva"] + _prep(src[i]) for i in idx]
     res = _tr.translate_batch(toks, beam_size=4, max_decoding_length=160, max_batch_size=16)
     for i, r in zip(idx, res):
-        out[i] = masculine(src[i], _good(_post(r.hypotheses[0])))
+        out[i] = masculine(src[i], informal(_good(_post(r.hypotheses[0]))))
     return out
 
 
@@ -129,6 +130,47 @@ _MASC = [
     (r"(" + _D + r"+)ी(?=\s+लग\s+रह)", r"\1े"),  # फीकी लग रही -> फीके लग रहा
     (r"(?<!" + _D + r")(सकती|चाहती|करती|जानती|सोचती)(?!" + _D + r")", lambda m: m.group(1)[:-1] + "ा"),
 ]
+
+
+# --- "आप" (kitabi, izzat wala) -> "तुम" (manhwa ki bolchaal). Gemini rishte dekh ke khud chunta hai; local
+# model har jagah "आप" deta hai, isliye sirf local par. Kriya bhi saath badlo: "आप जानते हैं" -> "तुम जानते हो".
+_N = r"(?![ऀ-ॣ०-ॿ])"
+_TUM = [
+    (r"(?<![ऀ-ॿ])आपको" + _N, "तुम्हें"), (r"(?<![ऀ-ॿ])आपने" + _N, "तुमने"),
+    (r"(?<![ऀ-ॿ])आपका" + _N, "तुम्हारा"), (r"(?<![ऀ-ॿ])आपकी" + _N, "तुम्हारी"),
+    (r"(?<![ऀ-ॿ])आपके" + _N, "तुम्हारे"), (r"(?<![ऀ-ॿ])आपसे" + _N, "तुमसे"),
+    (r"(?<![ऀ-ॿ])आपमें" + _N, "तुममें"), (r"(?<![ऀ-ॿ])आपपर" + _N, "तुमपर"),
+    (r"(?<![ऀ-ॿ])आप" + _N, "तुम"),
+    (r"(?<![ऀ-ॿ])कीजिए" + _N, "करो"), (r"(?<![ऀ-ॿ])कीजिये" + _N, "करो"),
+    (r"(?<![ऀ-ॿ])दीजिए" + _N, "दो"), (r"(?<![ऀ-ॿ])लीजिए" + _N, "लो"),
+    (r"(?<![ऀ-ॿ])आइए" + _N, "आओ"), (r"(?<![ऀ-ॿ])जाइए" + _N, "जाओ"), (r"(?<![ऀ-ॿ])बैठिए" + _N, "बैठो"),
+]
+
+
+_IMP = [(r"(?<![ऀ-ॿ])कीजिए" + _N, "करो"), (r"(?<![ऀ-ॿ])कीजिये" + _N, "करो"),
+        (r"(?<![ऀ-ॿ])दीजिए" + _N, "दो"), (r"(?<![ऀ-ॿ])लीजिए" + _N, "लो"), (r"(?<![ऀ-ॿ])आइए" + _N, "आओ"),
+        (r"(?<![ऀ-ॿ])जाइए" + _N, "जाओ"), (r"(?<![ऀ-ॿ])बैठिए" + _N, "बैठो"),
+        (r"(?<![ऀ-ॿ])करें(?=\s*(?:[,।!?.]|$))", "करो")]  # "मदद करें।" (hukm) -> "मदद करो।"
+
+
+def informal(hi):
+    if not hi:
+        return hi
+    for a, b in _IMP:
+        hi = re.sub(a, b, hi)
+    if not re.search(r"(?<![ऀ-ॿ])आप", hi):
+        return hi
+    # "आप ... हैं/थे/करेंगे" usi vaakya mein: तुम ke saath kriya
+    def clause(m):
+        s = m.group(0)
+        s = re.sub(r"(?<![ऀ-ॿ])हैं" + _N, "हो", s)
+        s = re.sub(r"(ें)गे" + _N, "ोगे", s)          # करेंगे -> करोगे
+        s = re.sub(r"(?<![ऀ-ॿ])सकें" + _N, "सको", s)
+        return s
+    hi = re.sub(r"(?<![ऀ-ॿ])आप(?![ऀ-ॿ])[^।?!,.]*", clause, hi)
+    for a, b in _TUM:
+        hi = re.sub(a, b, hi)
+    return hi
 
 
 def masculine(en, hi):

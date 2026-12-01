@@ -49,8 +49,69 @@ def _run(feed):
         return _session().run(None, feed)
 
 
+SLICE_RATIO = 1.5   # isse lamba page (webtoon) tukdon mein: 640x640 mein dabane se chhota text chhoot jaata tha
+OVERLAP = 0.2       # tukde 20% ek doosre par chadhe (comic-translate slicer jaisa), kinare par kata bubble na chhoote
+
+
 def detect(img, threshold=0.3):
     """Return list of {"label", "box": (x0,y0,x1,y1), "score"} in original image pixels."""
+    W, H = img.size
+    if H <= W * SLICE_RATIO * 1.15:
+        return _detect_one(img, threshold)
+    sh = int(W * SLICE_RATIO)
+    step = int(sh * (1 - OVERLAP))
+    starts = list(range(0, max(1, H - sh) + 1, step))
+    if starts[-1] + sh < H:
+        starts.append(H - sh)
+    out = []
+    for y in starts:
+        for d in _detect_one(img.crop((0, y, W, y + sh)), threshold):
+            b = d["box"]
+            d["box"] = (b[0], b[1] + y, b[2], b[3] + y)
+            d["cut"] = (b[1] <= 2 and y > 0) or (b[3] >= sh - 2 and y + sh < H)
+            out.append(d)
+    return _dedup(out)
+
+
+def _inter(a, b):
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    return max(0, w) * max(0, h)
+
+
+def _ar(b):
+    return max(1, (b[2] - b[0]) * (b[3] - b[1]))
+
+
+def _dedup(dets):
+    """Tukdon ke chadhe hisse mein ek hi cheez do baar mili: ek rakho. Kinare par kata box poore box mein mila do."""
+    keep = []
+    # pehle poore (na kate) aur pakke box
+    for d in sorted(dets, key=lambda d: (d.get("cut", False), -d["score"])):
+        b = d["box"]
+        hit = None
+        for k in keep:
+            if k["label"] != d["label"]:
+                continue
+            i = _inter(b, k["box"])
+            if i >= 0.85 * _ar(b) or i >= 0.5 * min(_ar(b), _ar(k["box"])):
+                hit = k
+                break
+        if hit is None:
+            keep.append(d)
+        elif d.get("cut") or hit.get("cut"):
+            # dono adhoore ho sakte: milakar poora box (bahut bada na ho)
+            kb = hit["box"]
+            u = (min(b[0], kb[0]), min(b[1], kb[1]), max(b[2], kb[2]), max(b[3], kb[3]))
+            if _ar(u) <= 3 * max(_ar(b), _ar(kb)):
+                hit["box"] = u
+                hit["cut"] = hit.get("cut") and d.get("cut")
+    for k in keep:
+        k.pop("cut", None)
+    return keep
+
+
+def _detect_one(img, threshold=0.3):
     W, H = img.size
     x = np.asarray(img.convert("RGB").resize((SIZE, SIZE)), dtype=np.float32) / 255.0
     x = x.transpose(2, 0, 1)[None]
