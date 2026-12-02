@@ -108,6 +108,13 @@ def _letters(t):
     return len(re.findall(r"[A-Za-z]", t or ""))
 
 
+def _latin_heavy(groups):
+    t = "".join(g.get("text") or "" for g in groups)
+    lat = len(re.findall(r"[A-Za-zＡ-Ｚａ-ｚ]", t))
+    cjk = len(KANA.findall(t)) + len(HAN.findall(t))
+    return lat >= 8 and lat > 2 * cjk
+
+
 def _reocr_paddle(img, groups):
     """Moti comic font ("ARE YOU THE GREAT BLACK DRAGON", "I WAS REALLY WORRIED") Windows OCR adha / kachra
     padhta hai; PaddleOCR English bubble kaat kar sahi padhta hai. Har English bubble par dono mein jo zyada
@@ -165,7 +172,7 @@ def _merge_same_bubble(groups, lang):
     return out
 
 
-def ml_groups(img, lines, lang, dets=None):
+def ml_groups(img, lines, lang, dets=None, allow_ja=True):
     """ML detector se text regions; OCR lines unme baanto. Region ka OCR na mile to AI image se padhega."""
     dets = detector.detect(img) if dets is None else dets
     bubbles = [d["box"] for d in dets if d["label"] == "bubble"]
@@ -177,7 +184,8 @@ def ml_groups(img, lines, lang, dets=None):
             continue
         keep.append(d)
     dets = keep
-    lang = _manga_ocr(img, dets, lines, lang)
+    if allow_ja or lang == "ja":  # language user ne chuni / sirf local AI: Japanese OCR se page ki bhasha mat badlo
+        lang = _manga_ocr(img, dets, lines, lang)
     groups = []
     for d in dets:
         box = d["box"]
@@ -329,8 +337,13 @@ def _manga_ocr(img, dets, lines, lang):
     except Exception as e:
         print("[manga-ocr] fail:", e)
         return lang
-    if lang != "ja" and sum(len(KANA.findall(t)) for t in texts) < 5:
-        return lang  # Japanese nahi hai
+    if lang != "ja":
+        kana = sum(len(KANA.findall(t)) for t in texts)
+        jp = kana + sum(len(HAN.findall(t)) for t in texts)
+        lat = sum(len(re.findall(r"[A-Za-zＡ-Ｚａ-ｚ]", t)) for t in texts)
+        # moti English font ko manga-ocr "BUTTHEPEOPし日WANT..." padhta hai: do-chaar kana se page Japanese nahi
+        if kana < 5 or lat > jp:
+            return lang  # Japanese nahi hai
     for d, t in zip(dets, texts):
         d["mocr"] = t if (KANA.search(t) or HAN.search(t)) else ""
     print(f"[manga-ocr] {len(texts)} box(es) padhe")
@@ -434,7 +447,7 @@ _inflight = {}  # key -> Future: ek hi page do baar aaye (prefetch + asli) to ek
 def _cacheable(result):
     """Backup / NLLB / (Gemini chalu ho to) local wala page yaad mat rakho: baad mein Gemini se achha banega."""
     p = result.get("provider")
-    return p not in ("nllb", "none", "backup") and not (p == "local" and llm.PREFS.get("gemini", True))
+    return p not in ("nllb", "none", "backup", "skip") and not (p == "local" and llm.PREFS.get("gemini", True))
 
 
 async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="", fresh=False,
@@ -556,8 +569,14 @@ async def _translate_page(raw, key, lang_choice, page_url, fast, prev_raws=None,
     async with _ocr_lock:
         t_ocr = time.time()
         skey = llm.series_key(page_url)
+        fixed_lang = False
+        if lang_choice not in VALID_LANGS and not llm.PREFS.get("gemini", True) and not llm.PREFS.get("groq", True):
+            # sirf local AI on: wo English -> Hindi model hai, to language pehchanne ka kaam hi nahi.
+            # Seedha English OCR (Japanese / Korean OCR ki galat pehchaan aur uska time dono bache)
+            lang_choice = "en"
         if lang_choice in VALID_LANGS:
             lang, lines = lang_choice, (await _ocr(img, lang_choice) or [])
+            fixed_lang = True
         elif skey in _series_lang:
             # is series ki language pehle se pata: sirf ek OCR pass (pehle 4 tak hote the)
             lang = _series_lang[skey]
@@ -582,11 +601,18 @@ async def _translate_page(raw, key, lang_choice, page_url, fast, prev_raws=None,
         t_ocr = time.time() - t_ocr
         if not detector.available():
             raise RuntimeError("Bubble detector model nahi mila. Installer / SETUP.bat dobara chalao.")
-        groups, lang = await asyncio.to_thread(ml_groups, img, lines, lang, dets)
+        groups, lang = await asyncio.to_thread(ml_groups, img, lines, lang, dets, not fixed_lang)
+        if lang in CJK_LANGS and lang_choice not in VALID_LANGS and _latin_heavy(groups):
+            # English page galti se Japanese/Chinese maana gaya (manga-ocr ne moti English font ko
+            # "BUTTHEPEOPし日..." padha): English OCR se dobara, aur series ki galat yaad bhi hatao
+            print(f"[lang] {lang} -> en (text zyaadatar English)")
+            _series_lang.pop(skey, None)
+            for d in dets:
+                d.pop("mocr", None)
+            lang, lines = "en", (await _ocr(img, "en") or [])
+            groups, lang = await asyncio.to_thread(ml_groups, img, lines, "en", dets)
         if lang == "en":
             await asyncio.to_thread(_reocr_paddle, img, groups)
-        if lang == "ja" and lang_choice not in VALID_LANGS:
-            _series_lang[skey] = "ja"
     if L or R:
         # bubble usi page ka jiske andar uska beech hai; padosi wale padosi khud karega
         groups = [g for g in groups if L <= (_region(g)[1] + _region(g)[3]) / 2 < L + own_h]
@@ -621,7 +647,11 @@ async def _translate_page(raw, key, lang_choice, page_url, fast, prev_raws=None,
                     hindi = await asyncio.to_thread(translate_texts, [g["text"] for g in groups], lang)
                 hindi = [h if g["text"] else "" for g, h in zip(groups, hindi)]
             except Exception as e:
-                raise RuntimeError(f"AI translation fail aur NLLB bhi nahi chala ({e}). Server log dekho.")
+                # koi translator nahi chala (jaise Gemini band, local ko Korean SFX): error dene se extension
+                # atak jaata / page baar-baar maangta. Page original hi lautao (cache nahi), padhna chalta rahe
+                print(f"[translate] koi translator nahi chala ({e}): page original")
+                provider = "skip"
+                hindi = [""] * len(groups)
         out = await asyncio.to_thread(render_ml, img, groups, hindi, pre)
         save_debug(img, out)
         spill = []

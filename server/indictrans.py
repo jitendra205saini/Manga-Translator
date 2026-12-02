@@ -99,6 +99,10 @@ def translate(lines):
     _load()
     from backup_api import clean  # OCR galtiyan theek, bina matlab wali line ""
     src = [clean(s) if s and _LATIN.search(s) else "" for s in lines]
+    # bina space ki lambi Latin patti ("BUTTHEPEOPLEWANTTOMEET...") ya beech mein Japanese/Chinese akshar:
+    # model isse Devanagari mein ulta-seedha utaar deta. Aise bubble chhodo (Gemini baad mein karega)
+    src = [s if s and not re.search(r"[A-Za-z]{16,}", s) and not re.search(r"[぀-ヿ一-鿿]", s)
+           else "" for s in src]
     idx = [i for i, s in enumerate(src) if s]
     out = [""] * len(lines)
     if not idx:

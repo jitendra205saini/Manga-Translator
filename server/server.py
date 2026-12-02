@@ -39,6 +39,13 @@ async def lifespan(app):
                 m = np.zeros((200, 200), np.uint8)
                 m[80:120, 80:120] = 1
                 inpaint.inpaint_region(arr, m, (80, 80, 120, 120))
+            # local AI aur English PaddleOCR bhi: pehle page par inka load ~5 s lagta tha
+            import indictrans
+            import paddle_ocr
+            if indictrans.available():
+                indictrans.translate(["Hello, how are you?"])
+            if paddle_ocr.available("en"):
+                paddle_ocr.recognize(Image.new("RGB", (200, 60), "white"), "en")
         except Exception as e:
             print("[server] warm-up fail:", e)
     await asyncio.to_thread(warm)

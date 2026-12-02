@@ -49,14 +49,14 @@ def _run(feed):
         return _session().run(None, feed)
 
 
-SLICE_RATIO = 1.5   # isse lamba page (webtoon) tukdon mein: 640x640 mein dabane se chhota text chhoot jaata tha
+SLICE_RATIO = 2.0  # isse lamba page (webtoon) tukdon mein: 640x640 mein dabane se chhota text chhoot jaata tha
 OVERLAP = 0.2       # tukde 20% ek doosre par chadhe (comic-translate slicer jaisa), kinare par kata bubble na chhoote
 
 
 def detect(img, threshold=0.3):
     """Return list of {"label", "box": (x0,y0,x1,y1), "score"} in original image pixels."""
     W, H = img.size
-    if H <= W * SLICE_RATIO * 1.15:
+    if H <= W * 2.6:  # aam webtoon page (1000x2500) ek hi baar: har tukda detector ka ek aur pass (speed)
         return _detect_one(img, threshold)
     sh = int(W * SLICE_RATIO)
     step = int(sh * (1 - OVERLAP))
