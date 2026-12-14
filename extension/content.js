@@ -8,6 +8,15 @@
   let on = false;
   let seen = new WeakSet();   // har image sirf ek baar
   const originals = new Map(); // OFF par wapas lagane ke liye
+  // Readers can destroy and recreate pages while scrolling. Keep recent
+  // results (including temporary fallback translations) until OFF.
+  const recent = new Map();
+  function remember(url, hindi) {
+    if (!/^https?:/.test(url)) return;
+    recent.delete(url);
+    recent.set(url, hindi);
+    if (recent.size > 40) recent.delete(recent.keys().next().value);
+  }
   let showOriginal = false;    // Alt+O: original / Hindi ke beech badlo
 
   function toggleOriginal() {
@@ -129,8 +138,9 @@
           ctx.drawImage(p, x0, a, x1 - x0, b - a, x0 * sp.s, (a - y0) * sp.s, (x1 - x0) * sp.s, (b - a) * sp.s);
         }
       }
-      if (tok !== o.tok || !originals.has(t)) return;
+      if (tok !== o.tok || originals.get(t) !== o) return;
       o.hindi = c.toDataURL("image/png");
+      remember(o.url, o.hindi);
       for (const a in o.lazyAttrs || {}) t.setAttribute(a, o.hindi);
       if (!showOriginal) t.src = o.hindi;
     } catch (e) { console.warn("[manga-tr] spill compose fail", e); }
@@ -146,7 +156,34 @@
     return loaded(img) || !!lazySrc(img);
   }
 
+  function reconcile(img) {
+    const o = originals.get(img);
+    if (!o || !on) return;
+    const src = img.src;
+    const lazy = lazySrc(img);
+    const changed = (url) => /^(https?:|blob:)/.test(url) &&
+      url !== o.url && url !== o.originalUrl;
+    if (changed(src) || changed(lazy)) {
+      // Same element now represents a different page.
+      originals.delete(img);
+      spills.delete(img);
+      seen.delete(img);
+      tries.delete(img);
+      delete img.dataset.mtDone;
+      for (const a in o.lazyAttrs) {
+        if (img.getAttribute(a) === o.hindi) img.removeAttribute(a);
+      }
+      if (src === o.hindi && lazy) img.src = lazy;
+      if (!img.complete) img.addEventListener("load", () => enqueue(img), { once: true });
+      return;
+    }
+    if (showOriginal) return;
+    if (img.hasAttribute("srcset")) img.removeAttribute("srcset");
+    if (src !== o.hindi) img.src = o.hindi;
+  }
+
   function enqueue(img) {
+    reconcile(img);
     if (!on || !isCandidate(img)) return;
     seen.add(img);
     queue.push(img);
@@ -262,6 +299,7 @@
     if (!img) return false;
     const o = originals.get(img);
     if (o) {
+      recent.delete(o.url);
       if (o.srcset) img.setAttribute("srcset", o.srcset);
       for (const a in o.lazyAttrs || {}) img.setAttribute(a, o.lazyAttrs[a]);
       originals.delete(img);
@@ -345,25 +383,32 @@
     badge(img, "work");
     let ok = false;
     try {
-      const msg = { type: "translate", image: lazy ? null : canvasBase64(img), fresh: fresh.delete(img) };
+      const saved = !fresh.has(img) && recent.get(src);
+      const msg = { type: "translate", image: lazy || saved ? null : canvasBase64(img), fresh: fresh.delete(img) };
       const prev = lazy ? [] : stack(img, -1), next = lazy ? [] : stack(img, 1);
       msg.prev = prev.map((n) => ({ src: n.src }));
       msg.next = next.map((n) => ({ src: n.src }));
       if (/^https?:/.test(src)) msg.url = src;  // agla chapter pehle se translate hua ho to seedha cache
-      if (lazy) {
+      if (lazy && !saved) {
         msg.src = lazy;
         if ((tries.get(img) || 0) >= 1) { gaveUp.add(img); badge(img, "wait"); return; }  // 403: load hone ka intezaar
-      } else if (!msg.image) {
+      } else if (!saved && !msg.image) {
         if (/^https?:/.test(src)) msg.src = src;
         msg.rect = fullRect(img);
       }
-      const res = await chrome.runtime.sendMessage(msg);
+      const res = saved ? null : await chrome.runtime.sendMessage(msg);
       // OFF ho gaya, ya timeout ke baad dobara bheja hua page pehle hi lag gaya: purana jawab mat lagao
       if (!on || img.dataset.mtDone) return;
-      if (res && res.image) {
+      if (src !== (loaded(img) ? img.currentSrc || img.src : lazySrc(img) || img.currentSrc || img.src)) {
+        seen.delete(img);
+        badge(img, null);
+        enqueue(img);
+        return;
+      }
+      if (saved || (res && res.image)) {
         const lazyAttrs = {};
         for (const a of LAZY) if (img.hasAttribute(a)) lazyAttrs[a] = img.getAttribute(a);
-        originals.set(img, { src: img.getAttribute("src") || src, srcset: img.getAttribute("srcset"), lazyAttrs });
+        originals.set(img, { url: src, originalUrl: img.src, src: img.getAttribute("src") || src, srcset: img.getAttribute("srcset"), lazyAttrs });
         img.removeAttribute("srcset");
         const pic = img.closest("picture");
         if (pic) pic.querySelectorAll("source").forEach((s) => {
@@ -371,14 +416,15 @@
           s.removeAttribute("srcset");
         });
         img.dataset.mtDone = "1";
-        const hindi = "data:image/png;base64," + res.image;
+        const hindi = saved || "data:image/png;base64," + res.image;
+        remember(src, hindi);
         originals.get(img).hindi = hindi;
         originals.get(img).base = hindi;
         // site ka lazy-loader baad mein original wapas na laga de
         for (const a in lazyAttrs) img.setAttribute(a, hindi);
         if (!showOriginal) img.src = hindi;
         ok = true;
-        addSpills(res, img, prev, next);
+        if (!saved) addSpills(res, img, prev, next);
         compose(img);
       } else if (res && res.retry_after) {
         // AI ki free limit khatam: page par saaf batao, limit khulte hi apne aap (tries nahi ginte)
@@ -415,6 +461,7 @@
       });
     }
     originals.clear();
+    recent.clear();
   }
 
   // har 3s: poore chapter ki bachi hui images (kram queue khud sambhalti hai: upar se neeche)
@@ -426,6 +473,7 @@
   }
 
   function watch(img) {
+    reconcile(img);
     io.observe(img);
   }
 
@@ -444,13 +492,17 @@
 
     // infinite scroll / naye pages
     mo = new MutationObserver((muts) => {
-      for (const m of muts) for (const n of m.addedNodes) {
+      for (const m of muts) {
+        if (m.type === "attributes" && m.target.tagName === "IMG") reconcile(m.target);
+        for (const n of m.addedNodes) {
         if (n.nodeType !== 1) continue;
         if (n.tagName === "IMG") watch(n);
         else if (n.querySelectorAll) n.querySelectorAll("img").forEach(watch);
+        }
       }
     });
-    mo.observe(document.documentElement, { childList: true, subtree: true });
+    mo.observe(document.documentElement, { childList: true, subtree: true,
+      attributeFilter: ["src", "srcset", ...LAZY] });
     scan();
     scanTimer = setInterval(scan, 3000);
   }
