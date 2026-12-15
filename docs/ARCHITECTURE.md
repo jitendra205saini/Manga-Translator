@@ -1,155 +1,101 @@
-# Architecture
+# Manga Translator architecture · v2.9.7
 
-This page explains how Manga Translator works inside: which parts exist, how a page travels from the browser to the server and back, and what happens when the free AI limits run out. For installing and using the tool, see the [README](../README.md).
+[English guide](../README.md) · [Hinglish guide](../README.hinglish.md) · [Cache tests](../tests/test_cache.py)
 
-- [1. System overview](#1-system-overview)
-- [2. Life of one page](#2-life-of-one-page)
-- [3. Server pipeline](#3-server-pipeline)
-- [4. Webtoon strips and split bubbles](#4-webtoon-strips-and-split-bubbles)
-- [5. AI providers, limits and fallbacks](#5-ai-providers-limits-and-fallbacks) (including how Gemini keys and models switch)
-- [6. Page states in the extension](#6-page-states-in-the-extension)
-- [7. Caching](#7-caching)
-- [8. Files](#8-files)
-- [9. Data on disk](#9-data-on-disk)
+The extension owns the page you see. A Windows process owns the saved translations. A reader can remove an image from the DOM, recreate it on scroll, or reload the whole chapter. Each case reaches a different part of the system.
 
 ## 1. System overview
 
-Everything runs on your own PC except the AI calls. The browser extension finds manga pages and sends them to a local server on `127.0.0.1:47391`. The server does OCR, detection, erasing and drawing locally, and only sends text plus a small image to the AI.
-
 ```mermaid
 flowchart LR
-    subgraph PC[Your PC]
-        subgraph FF[Firefox / Chrome]
-            CS["content.js<br/>finds pages, queue, overlay,<br/>applies results"]
-            BG["background.js<br/>gets image bytes,<br/>talks to the server"]
-            PU["popup<br/>on/off, language, switches,<br/>usage, versions"]
-            CS <--> BG
-            PU <--> BG
-        end
-
-        subgraph SRV["Local server (Python, FastAPI) :47391"]
-            API["server.py<br/>/translate /health /config /setup"]
-            TR["translator.py<br/>pipeline"]
-            OCR["OCR<br/>Windows OCR · PaddleOCR · manga-ocr"]
-            DET["detector.py<br/>RT-DETR bubbles + text"]
-            RND["render.py + inpaint.py<br/>erase, LaMa, draw Hindi"]
-            LLM["llm.py<br/>batcher, Gemini, Groq,<br/>limits, memory"]
-            API --> TR
-            TR --> OCR
-            TR --> DET
-            TR --> RND
-            TR --> LLM
-        end
-
-        TRAY["tray.py<br/>starts / restarts server,<br/>update check"]
-        DISK[("cache/ · memory.json<br/>usage.json · config.json<br/>models/")]
-        TRAY -->|starts| SRV
-        SRV <--> DISK
+    subgraph Browser
+        P["Popup and keyboard shortcuts"] --> C["content.js<br/>Watch, queue and replace images"]
+        C <-->|Messages| B["background.js<br/>Fetch images and contact server"]
     end
-
-    subgraph CLOUD[Internet]
-        GEM[Google Gemini]
-        GRQ[Groq]
-        BAK["Backup translator<br/>IndicTrans2 API, English only"]
-        GH["GitHub Releases<br/>new installer"]
-        SITE[Manga website]
+    subgraph Windows
+        T["tray.py"] --> R["run.py · Uvicorn"]
+        R --> S["server.py · FastAPI"]
+        S --> X["translator.py"]
+        X <--> D[("RAM and disk cache")]
+        X --> O["Detection and OCR"]
+        O --> L["llm.py · batching and context"]
+        O --> E["Erase original text"]
+        L --> H["render.py · Hindi layout"]
+        E --> H
+        H --> X
     end
-
-    BG -->|"POST /translate"| API
-    PU -->|"GET /health"| API
-    BG -->|"download page image<br/>with the site as Referer"| SITE
-    LLM --> GEM
-    LLM -.->|fallback| GRQ
-    TR -.->|"switch on + all limits used"| BAK
-    TRAY -.-> GH
+    B <-->|HTTP 127.0.0.1:47391| S
+    L --> A["Gemini or Groq"]
+    L --> I["Local IndicTrans2"]
+    X --> F["Optional backup API or NLLB"]
 ```
 
-## 2. Life of one page
+The installed app starts `server/tray.py`. It monitors the server and checks for updates. `run.py` binds to loopback and writes `server.log`. The default installation root is `%LOCALAPPDATA%\Programs\Manga Translator`. A source checkout has its own `server/` directory. Only one server can hold port 47391.
 
-What happens from the moment a chapter opens until a Hindi page is on screen.
+## 2. Opening a page again
 
 ```mermaid
 sequenceDiagram
-    autonumber
-    participant P as Manga page
-    participant C as content.js
-    participant B as background.js
-    participant S as Server
-    participant A as AI (Gemini / Groq)
-
-    P->>C: images load (or lazy URLs found)
-    C->>C: queue every page, sorted top to bottom
-    C->>P: overlay "कतार में…" on waiting pages
-    loop up to 8 pages at a time
-        C->>P: overlay "अनुवाद हो रहा है…"
-        C->>B: translate {image or src, neighbour strips}
-        B->>S: URL already translated? (cacheOnly)
-        alt cache hit
-            S-->>B: Hindi page
-        else not cached
-            B->>B: fetch page + neighbour strips as PNG
-            B->>S: POST /translate
-            S->>S: OCR, detect, group, start erasing
-            S->>A: page image + numbered texts (batched with up to 2 more pages)
-            A-->>S: Hindi lines
-            S->>S: draw Hindi, cut out own page + patches for neighbours
-            S-->>B: Hindi page, spill patches
+    participant C as Content script
+    participant B as Background script
+    participant S as Local server
+    participant D as Cache
+    alt Recent URL still in this document
+        C->>C: Restore Hindi image
+    else Normal request with a URL
+        C->>B: Send image details and neighbours
+        B->>S: POST /translate with cacheOnly
+        S->>D: Look up URL and source language
+        alt Saved URL
+            D-->>S: Page and optional patches
+            S-->>B: Saved result
+        else Miss
+            S-->>B: cached = false
+            B->>S: Send image or source URL and available strips
+            S->>D: Check pixels, then legacy bytes
+            alt Content found
+                S->>D: Record the new URL
+            else New content
+                S->>S: Join existing job or run the pipeline
+                S->>D: Save completed page and URL reference
+            end
+            S-->>B: Page result
         end
-        B-->>C: result
-        C->>P: swap image, paste patches onto neighbour pages
+        B-->>C: Return result
+        C->>C: Apply Hindi and neighbour patches
     end
-    C->>C: chapter done, prefetch first 4 pages of the next chapter
 ```
 
-If the server answers with `retry_after` (every AI limit is used up), the page shows the wait time and is sent again by itself when the limit opens. See [section 6](#6-page-states-in-the-extension).
+- `IntersectionObserver` watches up to 4,000 px ahead. A three-second scan also looks for eligible images across the document. The queue sorts by vertical position and runs up to eight jobs. A 180-second timeout releases a worker. Normal retry delays are 15, 45 and 90 seconds. Provider limits have separate retry timers.
+- `MutationObserver` watches inserted images, `src`, `srcset` and common lazy attributes. `originals` tracks individual elements. `recent` keeps up to 40 HTTP(S) URLs in the current document. Turning translation off restores originals and clears this map. A new document can still use the server cache.
+- The content script can read a canvas before contacting the background script. On a URL miss, the background script tries available canvas data, browser download, server download and finally a cropped screenshot when the full image is visible in the active tab.
+- When the queue drains after at least three translated elements, the extension can prefetch up to four images from a detected next chapter. This can use provider quota. Prefetch skips the separate probe, but the server still checks its URL cache.
 
-## 3. Server pipeline
-
-`translator.translate_page()` runs these steps for every page.
+## 3. Translation pipeline
 
 ```mermaid
 flowchart TD
-    IN["POST /translate<br/>image, url, prev/next strips, lang, fast, fresh, backup"] --> C1{"URL in cache?"}
-    C1 -->|yes| OUT
-    C1 -->|no| C2{"Image hash in cache<br/>or same page in progress?"}
-    C2 -->|yes| OUT
-    C2 -->|no| ST["Stitch neighbour strips<br/>up to 500 px above and below"]
-
-    ST --> L1{"Language known?"}
-    L1 -->|chosen in popup| O1[OCR in that language]
-    L1 -->|series remembered| O1
-    L1 -->|no| O2["Detect: Japanese → Korean → Chinese → English<br/>by counting kana / hangul / han / latin"]
-    O2 --> V["Series vote: lock language<br/>after 2 pages agree"]
-    O1 --> P1
-    V --> P1
-    P1{"Korean / Chinese?"} -->|yes| PAD["PaddleOCR v5 re-reads the page"]
-    P1 -->|no| D
-    PAD --> D["RT-DETR detector<br/>bubble · text in bubble · free text"]
-    D --> J{"Japanese?"}
-    J -->|yes| MO["manga-ocr reads each text box<br/>vertical text, furigana"]
-    J -->|no| G
-    MO --> G["Group OCR lines into boxes,<br/>attach each to its bubble,<br/>sort in reading order"]
-    G --> OWN["Keep only bubbles whose centre<br/>is on this page"]
-
-    OWN --> PAR{{"in parallel"}}
-    PAR --> ER["Erase text pixels<br/>LaMa inpainting on artwork"]
-    PAR --> AI["Batcher → Gemini / Groq<br/>see section 5"]
-    ER --> RD
-    AI --> RD["Fit Hindi into each bubble<br/>Baloo 2 + raqm shaping"]
-    RD --> CUT["Cut out this page,<br/>make patches for bubbles that<br/>reach into neighbour strips"]
-    CUT --> SAVE["Save to RAM + disk cache<br/>(not for backup / NLLB results)"]
-    SAVE --> OUT["Return Hindi page<br/>+ spill patches"]
+    A["Decode RGB and check cache"] --> B["Stitch available neighbour strips"]
+    B --> C["Detect bubbles and text regions"]
+    C --> D["Select language and run OCR"]
+    D --> G["Group lines and assign bubble ownership"]
+    G --> Q{"Text to translate?"}
+    Q -->|Yes| T["Translate grouped dialogue"]
+    Q -->|Yes| E["Mask and erase text"]
+    T --> R["Fit Devanagari text to regions"]
+    E --> R
+    R --> P["Crop page and build spill patches"]
+    P --> S["Save eligible result and return PNG"]
+    Q -->|No| N["Return original strip or no replacement"]
 ```
 
-Notes:
+In Auto mode the server remembers a series language after two matching votes from pages with enough text. It can recheck weak OCR. A fixed language skips detection. Local-only English translation can select English directly. Windows OCR, Japanese manga-ocr and Korean or Chinese PaddleOCR play different roles depending on language and model availability.
 
-- **OCR order.** Windows OCR runs first because it is fast and already on Windows 11. PaddleOCR replaces its result for Korean and Chinese, where it is much more accurate. manga-ocr replaces it for Japanese.
-- **Erasing and AI at the same time.** Erasing does not need the translation, so it runs while waiting for the AI.
-- **Reading order.** Boxes are sorted in rows from top to bottom, right to left for Japanese and left to right for everything else, so the AI sees the dialogue in order.
+The renderer uses masks and manga-tuned LaMa for artwork. It fits text to bubble geometry and attempts to preserve colour, rotation, blur and chat usernames. A narrow bubble or noisy OCR can still produce poor line breaks. The browser receives a base64 PNG, even when the stored response is compressed.
 
 ## 4. Webtoon strips and split bubbles
 
-Many sites cut one long webtoon into several images. A speech bubble can then be split in two, and each half alone is unreadable. The extension finds images stacked directly above and below (same width, gap under 40 px, up to about 500 px) and sends them along.
+Many sites cut one long webtoon into several images. A speech bubble can then be split in two, and each half alone is unreadable. The extension finds images stacked directly above and below (width within 15%, at least half the current width overlapping horizontally, gap greater than −5 px and under 40 px) and sends them along.
 
 ```mermaid
 flowchart LR
@@ -169,106 +115,75 @@ flowchart LR
     S6 --> R["content.js pastes each patch<br/>onto A or C, only inside<br/>that bubble's box"]
 ```
 
+The browser collects up to four loaded HTTP(S) images on each side, stopping once their scaled heights reach 500 px. The server uses up to 500 px of context per side. A stitched page with no owned bubbles can still return an image so the browser can apply patches.
+
 Every bubble is owned by exactly one image (the one holding its centre), so it is translated once and never drawn twice. Patches can arrive before or after the neighbour itself is translated; `content.js` keeps them and redraws the neighbour whenever either side changes. Thin strips between pages (40 px and up) are translated too, because a bubble can sit right on them.
 
-## 5. AI providers, limits and fallbacks
+## 5. Translation providers
+
+`server/llm.py` batches jobs that share a series key, source language and Fast mode. Defaults are six pages and a 0.6-second collection window. The browser worker count and the model batch size are independent.
 
 ```mermaid
 flowchart TD
-    J["Page ready for AI"] --> BQ["Batcher<br/>waits 0.6 s, joins up to 6 pages<br/>of the same series, max 45 bubbles"]
-    BQ --> F{"Fast mode?"}
-    F -->|no| G1
-    F -->|"yes: Flash-Lite models first"| G1
-
-    G1["Gemini<br/>4 keys × 5 models, see below"] --> GR{"OK?"}
-    GR -->|yes| CHK
-    GR -->|"every key resting"| Q1
-
-    Q1["Groq vision model"] --> QR{"OK?"}
-    QR -->|yes| CHK
-    QR -->|no| W{"All providers resting<br/>less than ~70 s?"}
-    W -->|yes| WAIT["Wait, retry once"] --> G1
-    W -->|no| FB
-
-    CHK{"Answer usable?"} -->|"Urdu script / still English /<br/>lines missing"| RE["Ask again for those lines"] --> CHK
-    CHK -->|yes| DONE["Hindi lines → render"]
-
-    FB{"Backup switch on<br/>and page is English?"} -->|yes| BK["Backup translator<br/>one request per bubble"] --> DONE2["Render, not cached"]
-    FB -->|no| NL{"NLLB installed?"}
-    NL -->|yes| NLLB["Local NLLB-200"] --> DONE2
-    NL -->|no| LIM["Error with retry_after<br/>→ page waits and retries itself"]
+    J["Compatible jobs"] --> A["Try configured providers"]
+    A --> B{"Usable result?"}
+    B -->|Yes| R["Render and cache eligible page"]
+    B -->|No| C{"Recent Gemini busy response?"}
+    C -->|Yes| W["Ask browser to retry"]
+    C -->|No| D{"English backup enabled with key?"}
+    D -->|Yes| E["Backup web API"]
+    D -->|No| F["Try optional NLLB"]
+    E -->|Success| R
+    F -->|Success| R
+    F -->|Unavailable| X["Return original with skip status"]
 ```
 
-With **Fast mode** on, Gemini's quicker Flash-Lite models are tried before the larger Flash model; Groq stays the backup.
+The usual order is Gemini, local IndicTrans2 if enabled, then Groq. Local AI is inserted after Gemini or first when Gemini is disabled. The popup starts with Local AI and Backup off. Fast mode favours Flash-Lite. Gemini key rotation, pacing, model selection and retry logic live in `llm.py`. A rate limit can return `retry_after` before the fallback path runs. A failed web backup can return an error.
 
-Rate pacing keeps requests under the free limits: about 14 requests per minute per Gemini key and 25 per minute for Groq. The daily Gemini count in the popup follows Google's day, which resets at midnight Pacific time (around 1:30 PM in India).
+The installer downloads IndicTrans2 for English. `SETUP.bat nllb` adds the optional NLLB dependencies and model for a developer checkout. The backup web API is a separate English text service.
 
-Each request also carries the series memory: character names with their gender and fixed Hindi spelling, and the last 8 translated lines, so verbs keep the right gender and names are spelled the same on every page.
+### Provider settings and retries
 
-### How Gemini keys and models switch
-
-Google's free limit is per project **and** model. The server keeps a state for every key (ready, resting for a minute, done for the day, not valid) and treats Gemini as available while any key is ready.
-
-```mermaid
-flowchart TD
-    S["Request ready"] --> A{"Any key ready?"}
-    A -->|no| GQ["Groq until the first key reopens"]
-    A -->|yes| K["First ready key<br/>Key 1 → 2 → 3 → 4"]
-    K --> L["Models in order, last good one first<br/>3.5-flash-lite · flash-lite-latest · 3.1-flash-lite<br/>3.5-flash · flash-latest"]
-    L --> R{"Answer"}
-    R -->|200| OK["Hindi lines, key count +1"]
-    R -->|"429"| NM{"Another model left?"}
-    NM -->|yes| L
-    NM -->|no| T{"Every 429 per day?"}
-    T -->|yes| DAY["Key rests until Google's daily reset"]
-    T -->|no| MIN["Key rests 60 s"]
-    R -->|"400 / 403 invalid key"| BAD["Key skipped 1 h, red on setup page"]
-    R -->|404| GONE["Model dropped"] --> NM
-    DAY --> NK{"Next key ready?"}
-    MIN --> NK
-    BAD --> NK
-    NK -->|yes| K
-    NK -->|no| GQ
-    SAVE["Keys saved on setup page"] -.->|"old block cleared"| A
-```
-
-The **Check Gemini keys** button on the setup page asks Google whether each key is valid (a model list call, which does not use any translation quota).
-
-## 6. Page states in the extension
-
-```mermaid
-stateDiagram-v2
-    [*] --> Waiting: page found
-    Waiting --> Working: free slot (max 5)
-    Working --> Done: Hindi image received
-    Working --> Limit: retry_after
-    Working --> Retry: error or 3 min timeout
-    Limit --> Waiting: limit opens
-    Retry --> Waiting: after 15 s / 45 s / 90 s
-    Retry --> GaveUp: failed 3 times
-    GaveUp --> Waiting: page scrolled into view or tab shown again
-    Done --> Waiting: right-click, Translate this page again
-    Done --> Done: patch from a neighbour pasted
-```
-
-| State | Overlay on the page |
+| Setting | How the code uses it |
 |---|---|
-| Waiting | "कतार में…" (light shade) |
-| Working | spinner + "अनुवाद हो रहा है…" (dark shade) |
-| Limit | "AI ki free limit khatam — ~N min baad apne aap" |
-| Done | no overlay, Hindi image shown (Alt+O shows the original) |
+| `gemini.api_key`, `groq.api_key` | Credentials for enabled providers. Use the setup page for key entry and Gemini key checks. |
+| `gemini.model`, `groq.model` | Model candidates. The active configuration can differ from [the sample](../server/config.example.json). |
+| `groq.vision_models` | Models that can receive a marked page with the prompt |
+| `image_max_side` | Maximum side for the marked image sent to a vision model. The sample uses 1024 px. |
+| `batch_pages`, `batch_wait` | Maximum group size and collection time in seconds |
+| `gemini_rpm`, `groq_rpm` | Request pacing settings. Code defaults are 14 per Gemini key and 25 for Groq. Actual service limits can differ. |
+| `backup.api_key`, `backup.url` | Separate credentials and endpoint for English text backup |
 
-Pages are always taken top to bottom, wherever you scroll. A hidden tab keeps working, but never takes screenshots, because a screenshot of a hidden tab would capture the wrong page.
+A Gemini key may be temporarily unavailable while another key remains usable. The server distinguishes invalid keys, rate limits and temporary congestion. It can retry missing translations for individual bubbles. Check the popup for the current wait time and the setup page for key status.
 
-## 7. Caching
+## 6. Local HTTP interface
 
-| Level | Key | Where | Purpose |
-|---|---|---|---|
-| URL | image URL + language | RAM + `server/cache/` | next chapter prefetch: the page is not even downloaded again |
-| Content | MD5 of the image (+ neighbour strips) + language | RAM (20 pages) + `server/cache/` | same page from any URL |
-| In progress | same as content | RAM | two requests for one page share one translation |
+| Route | Purpose |
+|---|---|
+| `GET /health` | Version, provider states, usage, GPU and key status |
+| `GET /setup` | Local settings page |
+| `GET /config` and `POST /config` | Read masked settings or update configuration |
+| `POST /keys/test` | Check configured keys |
+| `POST /translate` | Probe, load or translate a page |
 
-Results from the backup translator and from NLLB are not cached, so the AI translates those pages properly later. "Translate this page again" skips all caches.
+`/translate` accepts `url` as the original image identity, `page_url` for series context, `image` for base64 data or `src` for server download. `prev_images` and `next_images` carry neighbouring strips. `lang`, `fast`, `gemini`, `groq`, `local` and `backup` affect processing. A `cacheOnly` miss returns `{"cached": false}`. A normal `fresh` request bypasses saved lookups. Use the right-click action to replace an outdated result.
+
+## 7. Cache keys and recovery
+
+| Layer | Identity | Behaviour |
+|---|---|---|
+| Document | Element or recent image URL | Restores images during scrolling |
+| URL | MD5 of exact URL, language choice and cache version | Reads a saved page or follows one `page_key` reference |
+| Content | SHA-256 of RGB dimensions and pixels, language choice and cache version | Reuses identical decoded pages across URLs or lossless encodings |
+| Neighbour context | Optional suffix from ordered neighbour byte hashes with a separator | Different strips can produce different content keys |
+| Legacy | MD5 of original bytes with the same language, version and context suffix | Reads older JSON pages after a pixel miss |
+| In progress | Content key | Concurrent ordinary requests can await one translation |
+
+The server keeps 20 recent **entries**, including URL aliases. Cache format `v9` is independent of app version `2.9.7`. New `p_*.json.gz` files contain gzip-compressed JSON. URL records and legacy pages use plain JSON. Successful backup, local and NLLB pages are eligible. A no-text page with an image may be saved. Errors and `skip` results are excluded.
+
+Writes use a temporary file in the cache directory followed by atomic replacement. A permission error triggers up to three retries after 50, 200 and 500 ms. If the page write still fails, `save_failed` marks that response and a URL record can hold a full fallback copy. Disk failure can still prevent persistence. Check `server.log` for `[cache] save fail`.
+
+There is no automatic disk eviction. Existing pages stay in their original format. URL hits happen before pixel validation. A reader that changes artwork at a stable URL can show a stale page. Changed pixels, language settings or neighbour bytes can cause a miss. Provider and Fast mode switches do not invalidate a saved page.
 
 ## 8. Files
 
@@ -277,8 +192,8 @@ Results from the backup translator and from NLLB are not cached, so the AI trans
 | `extension/content.js` | Finds pages (including lazy ones), queue in reading order, overlays, webtoon neighbours and patches, retries, next-chapter prefetch, Alt+O |
 | `extension/background.js` | Downloads images with the right Referer, screenshot fallback, talks to the server, right-click menu |
 | `extension/popup.html`, `popup.js` | On/off, language, Fast mode, Backup switch, progress, usage, versions |
-| `server/server.py` | FastAPI app: `/translate`, `/health`, `/config`, `/setup`; only extensions and the setup page may call it |
-| `server/translator.py` | The pipeline in section 3, stitching, ownership, caches |
+| `server/server.py` | FastAPI app: `/translate`, `/health`, `/config`, `/setup`; request validation and local setup |
+| `server/translator.py` | The translation pipeline, stitching, ownership, caches |
 | `server/ocr_windows.py` | Windows 11 OCR |
 | `server/paddle_ocr.py` | PaddleOCR v5 (ONNX) for Korean and Chinese |
 | `server/mangaocr.py` | manga-ocr (ONNX) for Japanese |
@@ -290,16 +205,11 @@ Results from the backup translator and from NLLB are not cached, so the AI trans
 | `server/nllb.py` | Optional offline NLLB-200 |
 | `server/tray.py`, `run.py` | Tray icon, starting and restarting the server, update check |
 | `installer/` | Inno Setup script, install / stop scripts, signed Firefox add-on |
+| `server/indictrans.py` and `server/casual.py` | Local English translation and conversational Hindi wording |
+| `tests/test_cache.py` | Isolated cache tests with mocked translation providers |
 
-## 9. Data on disk
+## 9. Data and privacy
 
-All inside the install folder (`%LOCALAPPDATA%\Programs\Manga Translator\server`). None of it is uploaded to GitHub.
+The server directory holds `config.json` (keys and settings), `memory.json` (series context), `usage.json` (counters), `cache/` (translated pages), `models/` and `server.log`. Logs can contain dialogue. Keep these files private. Back up the cache as a directory so references and page data stay together. Uninstalling removes the installed application directory.
 
-| File | Contents |
-|---|---|
-| `config.json` | API keys and settings |
-| `memory.json` | Per series: character genders, Hindi name spellings and recent lines |
-| `usage.json` | Today's page and request counts |
-| `cache/` | Translated pages |
-| `models/` | Detector, LaMa, manga-ocr and PaddleOCR models |
-| `server.log` | Server log, for troubleshooting |
+Vision providers can receive marked page images, dialogue and series context. Text providers receive text. To process English pages locally after downloading the models, enable Local AI and disable Gemini, Groq and Backup. Fetching manga pages and checking for updates can still require a network connection.

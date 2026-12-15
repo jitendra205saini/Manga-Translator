@@ -75,6 +75,7 @@ class TranslateRequest(BaseModel):
     fast: bool = False   # Fast mode: Groq pehle
     url: str = ""        # page ki asli image URL: agla chapter pehle se translate ho to seedha cache se
     fresh: bool = False  # "dobara translate karo": cache mat dekho
+    cacheOnly: bool = False
     prev_images: list[str] = []  # upar wale tukde, paas wala pehle (webtoon ke kate bubble poore dikhane ke liye)
     next_images: list[str] = []  # neeche wale tukde
     backup: bool = False  # AI limit khatam ho to backup translator (popup switch)
@@ -206,9 +207,11 @@ async def set_config(request: Request):
 async def translate(req: TranslateRequest):
     try:
         if req.url and not req.fresh:
-            hit = translator.url_cached(req.url, req.lang)
+            hit = await translator.url_cached(req.url, req.lang)
             if hit:
                 return hit
+        if req.cacheOnly:
+            return {"cached": False}
         if req.image:
             raw = base64.b64decode(req.image.split(",", 1)[-1])
         elif req.src.startswith(("http://", "https://")):

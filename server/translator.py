@@ -1,6 +1,7 @@
 # Pipeline: detect -> OCR -> group -> translate -> render
 import asyncio
 import base64
+import gzip
 import hashlib
 import os
 import io
@@ -361,8 +362,12 @@ def _disk_get(key, follow=True):
         return None
     path = os.path.join(CACHE_DIR, key + ".json")
     try:
-        with open(path, encoding="utf-8") as f:
+        compressed = key.startswith("p_")
+        with (gzip.open(path + ".gz", "rt", encoding="utf-8") if compressed
+              else open(path, encoding="utf-8")) as f:
             data = json.load(f)
+        if not isinstance(data, dict):
+            return None
         if "page_key" in data:
             return _disk_get(data["page_key"], False) if follow else None
         return data
@@ -372,17 +377,38 @@ def _disk_get(key, follow=True):
 
 def _disk_put(key, result):
     if not re.fullmatch(r"[\w.-]+", key):
-        return
+        return False
+    for delay in (0, .05, .2, .5):
+        if delay:
+            time.sleep(delay)
+        try:
+            _atomic_write(key, result)
+            return True
+        except PermissionError as exc:
+            error = exc
+        except (OSError, TypeError, ValueError) as exc:
+            error = exc
+            break
+    print("[cache] save fail:", error)
+    return False
+
+
+def _atomic_write(key, result):
+    compressed = key.startswith("p_")
+    path = os.path.join(CACHE_DIR, key + (".json.gz" if compressed else ".json"))
     tmp = None
     try:
         os.makedirs(CACHE_DIR, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", dir=CACHE_DIR, encoding="utf-8", delete=False) as f:
+        with tempfile.NamedTemporaryFile(dir=CACHE_DIR, delete=False) as f:
             tmp = f.name
-            json.dump(result, f)
-        os.replace(tmp, os.path.join(CACHE_DIR, key + ".json"))
+            payload = json.dumps(result, separators=(",", ":")).encode()
+            if compressed:
+                with gzip.GzipFile(fileobj=f, mode="wb", compresslevel=2) as stream:
+                    stream.write(payload)
+            else:
+                f.write(payload)
+        os.replace(tmp, path)
         tmp = None
-    except Exception as e:
-        print("[cache] save fail:", e)
     finally:
         if tmp:
             try:
@@ -427,11 +453,13 @@ def _url_key(url, lang_choice):
     return "u" + hashlib.md5(url.encode("utf-8", "ignore")).hexdigest() + "_" + lang_choice + "_" + CACHE_VERSION
 
 
-def _cached(key):
+async def _cached(key):
     if key in _cache:
         _cache.move_to_end(key)
         return _cache[key]
-    disk = _disk_get(key)
+    disk = await asyncio.to_thread(_disk_get, key)
+    if key in _cache:
+        return _cache[key]
     if disk:
         _cache[key] = disk
         if len(_cache) > MAX_CACHE:
@@ -439,9 +467,9 @@ def _cached(key):
     return disk
 
 
-def url_cached(url, lang_choice="Auto"):
+async def url_cached(url, lang_choice="Auto"):
     """Isi image URL ka translation pehle ho chuka (jaise agla chapter pehle se)? Download bhi nahi karna padta."""
-    hit = _cached(_url_key(url, lang_choice)) if url else None
+    hit = await _cached(_url_key(url, lang_choice)) if url else None
     if hit:
         print("[cache] URL se mila (pehle se translate)")
         llm.usage_bump("cached")
@@ -461,38 +489,64 @@ async def _save_url(ukey, key, result):
         _cache[ukey] = result
         if len(_cache) > MAX_CACHE:
             _cache.popitem(last=False)
-        await asyncio.to_thread(_disk_put, ukey, {"page_key": key})
+        # A locked page file must not leave a pointer to missing or stale data.
+        if result.get("save_failed"):
+            fallback = {k: v for k, v in result.items() if k != "save_failed"}
+            return await asyncio.to_thread(_disk_put, ukey, fallback)
+        return await asyncio.to_thread(_disk_put, ukey, {"page_key": key})
+    return False
+
+
+def _decode_page(raw):
+    # Match identical pixels across CDN URLs and lossless re-encodings.
+    with Image.open(io.BytesIO(raw)) as source:
+        img = source.convert("RGB")
+    digest = hashlib.sha256(str(img.size).encode())
+    for y in range(0, img.height, 512):
+        digest.update(img.crop((0, y, img.width, min(y + 512, img.height))).tobytes())
+    return img, "p_" + digest.hexdigest()
 
 
 async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="", fresh=False,
                          prev_raws=None, next_raws=None, backup=False):
-    key = hashlib.md5(raw).hexdigest() + "_" + lang_choice + "_" + CACHE_VERSION
+    img, pixel_key = await asyncio.to_thread(_decode_page, raw)
+    suffix = "_" + lang_choice + "_" + CACHE_VERSION
     if prev_raws or next_raws:  # padosi tukdon ke saath: kata bubble poora
         h = hashlib.md5()
         for r in (prev_raws or []) + [b"|"] + (next_raws or []):
             h.update(hashlib.md5(r).digest())
-        key += "_n" + h.hexdigest()[:12]
+        suffix += "_n" + h.hexdigest()[:12]
+    key = pixel_key + suffix
     ukey = _url_key(url, lang_choice) if url else None
     if not fresh:
-        hit = _cached(key)
+        hit = await _cached(key)
+        hit_key = key
+        if not hit:
+            hit_key = hashlib.md5(raw).hexdigest() + suffix
+            hit = await _cached(hit_key)
+            if not hit and key in _cache:
+                hit, hit_key = _cache[key], key
         if hit:
+            del img
             llm.usage_bump("cached")
-            await _save_url(ukey, key, hit)
+            await _save_url(ukey, hit_key, hit)
             return hit
         if key in _inflight:
+            del img
             hit = await asyncio.shield(_inflight[key])
             await _save_url(ukey, key, hit)
             return hit
     fut = asyncio.get_running_loop().create_future()
     _inflight[key] = fut
     try:
-        result = await _translate_page(raw, key, lang_choice, page_url, fast, prev_raws, next_raws, backup)
+        result = await _translate_page(img, lang_choice, page_url, fast, prev_raws, next_raws, backup)
         if _cacheable(result):
+            if result.get("image"):
+                if not await asyncio.to_thread(_disk_put, key, result):
+                    result["save_failed"] = True
             _cache[key] = result
             if len(_cache) > MAX_CACHE:
                 _cache.popitem(last=False)
-            if result.get("image"):
-                await asyncio.to_thread(_disk_put, key, result)
             await _save_url(ukey, key, result)
         if not fut.done():
             fut.set_result(result)
@@ -502,7 +556,8 @@ async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="
             fut.exception()  # "never retrieved" warning na aaye
         raise
     finally:
-        _inflight.pop(key, None)
+        if _inflight.get(key) is fut:
+            _inflight.pop(key, None)
     return result
 
 
@@ -560,9 +615,8 @@ def _region(g):
     return g.get("bbox") or g["box"]
 
 
-async def _translate_page(raw, key, lang_choice, page_url, fast, prev_raws=None, next_raws=None, backup=False):
+async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next_raws=None, backup=False):
     t0 = time.time()
-    img = Image.open(io.BytesIO(raw)).convert("RGB")
     own_w, own_h = img.size
     img, L, R, n_prev, n_next = _stitch(img, prev_raws, next_raws)
     if own_h < 150 and not (L or R):
