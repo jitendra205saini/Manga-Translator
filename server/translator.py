@@ -7,6 +7,7 @@ import io
 import json
 import re
 import statistics
+import tempfile
 import time
 from collections import OrderedDict
 
@@ -355,33 +356,39 @@ CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache")
 CACHE_VERSION = "v9"
 
 
-def _disk_get(key):
+def _disk_get(key, follow=True):
+    if not re.fullmatch(r"[\w.-]+", key):
+        return None
     path = os.path.join(CACHE_DIR, key + ".json")
     try:
         with open(path, encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+        if "page_key" in data:
+            return _disk_get(data["page_key"], False) if follow else None
+        return data
     except Exception:
         return None
 
 
 def _disk_put(key, result):
+    if not re.fullmatch(r"[\w.-]+", key):
+        return
+    tmp = None
     try:
         os.makedirs(CACHE_DIR, exist_ok=True)
-        with open(os.path.join(CACHE_DIR, key + ".json"), "w", encoding="utf-8") as f:
+        with tempfile.NamedTemporaryFile(mode="w", dir=CACHE_DIR, encoding="utf-8", delete=False) as f:
+            tmp = f.name
             json.dump(result, f)
-        def mtime(p):
-            try:
-                return os.path.getmtime(p)
-            except OSError:
-                return 0
-        files = sorted((os.path.join(CACHE_DIR, n) for n in os.listdir(CACHE_DIR)), key=mtime)
-        for old in files[:-400]:  # sirf aakhri 400 pages
-            try:
-                os.remove(old)
-            except OSError:
-                pass  # doosre page ne saath mein hata diya
+        os.replace(tmp, os.path.join(CACHE_DIR, key + ".json"))
+        tmp = None
     except Exception as e:
         print("[cache] save fail:", e)
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 DEBUG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "debug")
@@ -445,9 +452,16 @@ _inflight = {}  # key -> Future: ek hi page do baar aaye (prefetch + asli) to ek
 
 
 def _cacheable(result):
-    """Backup / NLLB / (Gemini chalu ho to) local wala page yaad mat rakho: baad mein Gemini se achha banega."""
-    p = result.get("provider")
-    return p not in ("nllb", "none", "backup", "skip") and not (p == "local" and llm.PREFS.get("gemini", True))
+    """Keep completed pages from every translator. Retry failures."""
+    return result.get("provider") != "skip" and not result.get("error")
+
+
+async def _save_url(ukey, key, result):
+    if ukey and result.get("image") and _cacheable(result):
+        _cache[ukey] = result
+        if len(_cache) > MAX_CACHE:
+            _cache.popitem(last=False)
+        await asyncio.to_thread(_disk_put, ukey, {"page_key": key})
 
 
 async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="", fresh=False,
@@ -463,15 +477,23 @@ async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="
         hit = _cached(key)
         if hit:
             llm.usage_bump("cached")
-            if ukey:
-                _cache[ukey] = hit
+            await _save_url(ukey, key, hit)
             return hit
         if key in _inflight:
-            return await asyncio.shield(_inflight[key])
+            hit = await asyncio.shield(_inflight[key])
+            await _save_url(ukey, key, hit)
+            return hit
     fut = asyncio.get_running_loop().create_future()
     _inflight[key] = fut
     try:
         result = await _translate_page(raw, key, lang_choice, page_url, fast, prev_raws, next_raws, backup)
+        if _cacheable(result):
+            _cache[key] = result
+            if len(_cache) > MAX_CACHE:
+                _cache.popitem(last=False)
+            if result.get("image"):
+                await asyncio.to_thread(_disk_put, key, result)
+            await _save_url(ukey, key, result)
         if not fut.done():
             fut.set_result(result)
     except BaseException as e:
@@ -481,9 +503,6 @@ async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="
         raise
     finally:
         _inflight.pop(key, None)
-    if ukey and result.get("image") and (_cacheable(result) or result.get("provider") == "none"):  # backup / local ka kachcha page URL se bhi yaad na rahe
-        _cache[ukey] = result
-        _disk_put(ukey, result)
     return result
 
 
@@ -677,12 +696,6 @@ async def _translate_page(raw, key, lang_choice, page_url, fast, prev_raws=None,
 
     print(f"[translate] {img.size} lang={lang} via={result.get('provider', '-')} bubbles={result['bubbles']} "
           f"{time.time() - t0:.1f}s (ocr {t_ocr:.1f}s)")
-    if _cacheable(result):
-        _cache[key] = result
-        if result.get("image"):
-            await asyncio.to_thread(_disk_put, key, result)
     if result.get("image") and result.get("bubbles"):
         llm.usage_bump("pages")
-    if len(_cache) > MAX_CACHE:
-        _cache.popitem(last=False)
     return result
