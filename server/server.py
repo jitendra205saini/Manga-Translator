@@ -208,7 +208,7 @@ async def translate(req: TranslateRequest):
     try:
         if req.url and not req.fresh:
             hit = await translator.url_cached(req.url, req.lang)
-            if hit:
+            if hit and not (hit.get("no_text") and (req.prev_images or req.next_images)):
                 return hit
         if req.cacheOnly:
             return {"cached": False}

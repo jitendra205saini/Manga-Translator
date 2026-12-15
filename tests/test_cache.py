@@ -34,7 +34,28 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         tr.CACHE_DIR = folder.name
         tr._cache.clear()
         self.result = {"provider": "backup", "image": "test" * 1000, "spill": [{"dir": "prev"}]}
+        original = tr._translate_page
+        self.addCleanup(setattr, tr, "_translate_page", original)
+        self.pipeline = original
         tr._translate_page = AsyncMock(return_value=self.result)
+
+    async def test_empty_page_skips_ocr_and_survives_restart(self):
+        tr._translate_page = self.pipeline
+        with patch.object(tr.detector, "detect", return_value=[]) as detect, \
+                patch.object(tr, "_detect_lang", side_effect=AssertionError("unexpected OCR")), \
+                patch.object(tr.llm, "translate_with_llm", side_effect=AssertionError("unexpected AI")):
+            result = await tr.translate_page(png(1), url="blank")
+            self.assertTrue(result["no_text"])
+            tr._cache.clear()
+            self.assertEqual(await tr.url_cached("blank"), result)
+            tr._cache.clear()
+            self.assertEqual(await tr.translate_page(png(9), url="new"), result)
+            detect.assert_called_once()
+            # A neighbour can own a split bubble. Keep a base for its patch.
+            strip = await tr.translate_page(png(1), prev_raws=[png(1)], url="blank")
+            self.assertTrue(strip["image"])
+            self.assertNotIn("no_text", strip)
+            self.assertEqual(detect.call_count, 2)
 
     async def test_revisit_and_reencode(self):
         await tr.translate_page(png(1), url="one")

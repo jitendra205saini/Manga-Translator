@@ -485,7 +485,7 @@ def _cacheable(result):
 
 
 async def _save_url(ukey, key, result):
-    if ukey and result.get("image") and _cacheable(result):
+    if ukey and (result.get("image") or result.get("no_text")) and _cacheable(result):
         _cache[ukey] = result
         if len(_cache) > MAX_CACHE:
             _cache.popitem(last=False)
@@ -541,7 +541,7 @@ async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="
     try:
         result = await _translate_page(img, lang_choice, page_url, fast, prev_raws, next_raws, backup)
         if _cacheable(result):
-            if result.get("image"):
+            if result.get("image") or result.get("no_text"):
                 if not await asyncio.to_thread(_disk_put, key, result):
                     result["save_failed"] = True
             _cache[key] = result
@@ -637,7 +637,9 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
         print(f"[translate] {img.size} koi text nahi: chhoda ({time.time() - t0:.1f}s)")
         if L or R:  # padosi ka kata bubble is par chipkana pad sakta hai: asli image lautao
             return {"image": _b64png(img.crop((0, L, own_w, L + own_h))), "lang": "", "bubbles": 0, "provider": "none"}
-        return {"image": None, "lang": "", "bubbles": 0}
+        # Only persist a detector-confirmed empty page. Thin incomplete
+        # strips and OCR failures must remain eligible for another attempt.
+        return {"image": None, "lang": "", "bubbles": 0, "no_text": True}
 
     async with _ocr_lock:
         t_ocr = time.time()

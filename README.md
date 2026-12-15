@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.9.7-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.9.8-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -46,7 +46,11 @@ Japanese · Korean · Chinese · English → हिन्दी
 
 Manga Translator replaces dialogue inside comic images with Hindi while you read. The extension finds pages and displays results. A Windows app handles OCR, translation, text removal, typesetting and saved pages.
 
-**In v2.9.7**, the extension restores recently translated pages when a reader reloads images on scroll. The server saves successful fallback translations, recognises identical pixels across image URLs and compresses new pages without changing image quality.
+### What's new in v2.9.8
+
+- **Reading order.** Up to eight pages can load in parallel. The extension shows results in queue order, starting at the top of the chapter.
+- **Pages without text.** If the detector finds no text on a standalone page, the server remembers that result and skips OCR and translation. The popup counts these pages as checked.
+- **Stalled pages.** While waiting for a normal URL request, the extension checks every eight seconds for a saved result. The first retry keeps the page's place. If it still fails, later pages can appear while retries continue.
 
 ## Features
 
@@ -68,7 +72,9 @@ flowchart TD
     B -->|No| C["background.js · POST /translate"]
     C --> D{"URL or image cache hit?"}
     D -->|Yes| Z
-    D -->|No| E["Join strips, detect bubbles and run OCR"]
+    D -->|No| T{"Text detected after joining strips?"}
+    T -->|No| N["Keep original and allow neighbour patches"]
+    T -->|Yes| E["Run OCR and group dialogue"]
     E --> F["Translate dialogue"]
     E --> G["Remove original text"]
     F --> H["Fit Hindi text and compose patches"]
@@ -107,6 +113,8 @@ manga_env\Scripts\pythonw.exe server\tray.py
 ```
 
 Use `SETUP.bat nllb` for optional NLLB support. If Windows OCR languages are missing, run `INSTALL_OCR_LANGUAGES.bat` as administrator. The source tree includes a signed Firefox package in `installer/signed/`. For temporary Firefox testing, load `extension/manifest.json` through `about:debugging`.
+
+With Node.js installed, run `node --test tests/reader.test.cjs` from the repository root to simulate out-of-order replies, blank pages and timeouts.
 
 ## Usage
 

@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.9.7-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.9.8-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.hinglish.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.hinglish.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -46,7 +46,11 @@ Japanese · Korean · Chinese · English → हिन्दी
 
 Manga Translator browser mein comic ki image par hi Hindi dialogue likhta hai. Extension pages dhoondhkar Hindi images dikhati hai. Windows app text padhta hai, translation karta hai, original text hataata hai aur Hindi page save karta hai.
 
-**v2.9.7 mein** scroll karte waqt reader image badal de toh extension recent Hindi page wapas laga sakti hai. Server ab successful backup translations bhi save karta hai. URL badalne par wahi pixels pehchaan sakta hai aur naye pages ki quality badle bina unhe compress karta hai.
+### v2.9.8 mein kya badla
+
+- **Reading order.** Ek saath 8 pages tak load ho sakte hain. Extension results chapter ke upar se neeche queue ke order mein dikhati hai.
+- **Bina text wale pages.** Agar alag page par detector ko text nahi milta, toh server ye result yaad rakhta hai aur OCR aur translation skip karta hai. Popup aise pages ko bhi checked ginta hai.
+- **Atke hue pages.** Normal URL request ka reply late ho toh extension har 8 second mein saved result check karti hai. Pehli retry mein page ki jagah bani rehti hai. Phir bhi fail ho toh baaki pages dikhte hain aur retry chalti rehti hai.
 
 ## Features
 
@@ -68,7 +72,9 @@ flowchart TD
     B -->|Nahi| C["background.js · POST /translate"]
     C --> D{"URL ya image cache mein mili?"}
     D -->|Haan| Z
-    D -->|Nahi| E["Strips jodo, bubbles aur text padho"]
+    D -->|Nahi| T{"Strips jodne ke baad text mila?"}
+    T -->|Nahi| N["Original rakho aur padosi strip ke patches lagne do"]
+    T -->|Haan| E["OCR se dialogue padho aur group karo"]
     E --> F["Dialogue translate karo"]
     E --> G["Original text hatao"]
     F --> H["Hindi text fit karo aur patches banao"]
@@ -107,6 +113,8 @@ manga_env\Scripts\pythonw.exe server\tray.py
 ```
 
 Optional NLLB ke liye `SETUP.bat nllb` chalao. Windows OCR ki languages missing hon toh `INSTALL_OCR_LANGUAGES.bat` administrator ke taur par chalao. Source mein signed Firefox package `installer/signed/` mein hai. Temporary Firefox testing ke liye `about:debugging` se `extension/manifest.json` load karo.
+
+Node.js installed ho toh repository root se `node --test tests/reader.test.cjs` chalao. Ye tests ulte order mein aaye replies, bina text wale pages aur timeouts simulate karte hain.
 
 ## Use kaise karein
 

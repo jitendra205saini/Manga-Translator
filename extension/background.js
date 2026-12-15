@@ -106,16 +106,28 @@ async function withPageReferer(url, pageUrl, fn) {
 }
 
 // Tarika 1: image URL seedha download (full quality, kisi bhi format ko PNG mein badlo)
-async function fetchAsPngBase64(url, pageUrl) {
-  let r = await withPageReferer(url, refFor(url, pageUrl), () => fetch(url, { credentials: "include" }));
+const downloads = new Map();
+function fetchAsPngBase64(url, pageUrl) {
+  const key = JSON.stringify([pageUrl, url]);
+  if (!downloads.has(key)) {
+    const job = downloadPng(url, pageUrl).finally(() => downloads.delete(key));
+    downloads.set(key, job);
+  }
+  return downloads.get(key);
+}
+
+async function downloadPng(url, pageUrl) {
+  const get = () => fetch(url, { credentials: "include", signal: AbortSignal.timeout(12000) });
+  let r = await withPageReferer(url, refFor(url, pageUrl), get);
   if (!r.ok && refFor(url, pageUrl) !== pageUrl) {
     // kuch hosts ulta poora page URL maangte hain
-    r = await withPageReferer(url, pageUrl, () => fetch(url, { credentials: "include" }));
+    r = await withPageReferer(url, pageUrl, get);
   }
   if (!r.ok) throw new Error("HTTP " + r.status);
   const bmp = await createImageBitmap(await r.blob());
   const c = new OffscreenCanvas(bmp.width, bmp.height);
   c.getContext("2d").drawImage(bmp, 0, 0);
+  bmp.close();
   return canvasToB64(c);
 }
 
@@ -143,6 +155,7 @@ async function postServer(body) {
   let res;
   try {
     res = await fetch(SERVER + "/translate", {
+      signal: AbortSignal.timeout(body.cacheOnly ? 4500 : 120000),
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -160,11 +173,12 @@ async function handleTranslate(msg, tab) {
                  gemini: st.gemini !== false, local: !!st.local, groq: st.groq !== false };
 
   // agla chapter pehle se translate ho chuka: download/upload ke bina seedha
-  if (msg.url && !msg.fresh && !msg.prefetch) {
+  if (msg.url && !msg.fresh && !msg.prefetch && !msg.checked) {
     const r = await postServer({ ...base, cacheOnly: true });
-    if (r && r.image) return r;
+    if (r && (r.image || r.no_text)) return r;
   }
 
+  if (msg.probe) return { cached: false };
   // webtoon ke upar/neeche wale tukde (kata bubble poora dikhane ke liye); paas wala pehle, fail par wahin ruko
   const grab = async (list) => {
     const out = [];

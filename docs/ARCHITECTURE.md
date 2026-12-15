@@ -1,4 +1,4 @@
-# Manga Translator architecture · v2.9.7
+# Manga Translator architecture · v2.9.8
 
 [English guide](../README.md) · [Hinglish guide](../README.hinglish.md) · [Cache tests](../tests/test_cache.py)
 
@@ -66,9 +66,9 @@ sequenceDiagram
     end
 ```
 
-- `IntersectionObserver` watches up to 4,000 px ahead. A three-second scan also looks for eligible images across the document. The queue sorts by vertical position and runs up to eight jobs. A 180-second timeout releases a worker. Normal retry delays are 15, 45 and 90 seconds. Provider limits have separate retry timers.
+- `IntersectionObserver` watches up to 4,000 px ahead. A three-second scan also looks for eligible images across the document. The queue sorts by vertical position and runs up to eight jobs. Replies are applied in dispatch order. A slow job checks for a saved result every eight seconds. An attempt times out after 75 seconds. The first retry keeps its place for three seconds. Subsequent retries run after 10, 25 and 45 seconds, then once a minute so a failed page cannot block the whole chapter. Provider limits have separate retry timers.
 - `MutationObserver` watches inserted images, `src`, `srcset` and common lazy attributes. `originals` tracks individual elements. `recent` keeps up to 40 HTTP(S) URLs in the current document. Turning translation off restores originals and clears this map. A new document can still use the server cache.
-- The content script can read a canvas before contacting the background script. On a URL miss, the background script tries available canvas data, browser download, server download and finally a cropped screenshot when the full image is visible in the active tab.
+- For ordinary HTTP images the content script probes the URL cache before copying the canvas. On a URL miss, the background script tries available canvas data, browser download, server download and finally a cropped screenshot when the full image is visible in the active tab.
 - When the queue drains after at least three translated elements, the extension can prefetch up to four images from a detected next chapter. This can use provider quota. Prefetch skips the separate probe, but the server still checks its URL cache.
 
 ## 3. Translation pipeline
@@ -179,7 +179,7 @@ A Gemini key may be temporarily unavailable while another key remains usable. Th
 | Legacy | MD5 of original bytes with the same language, version and context suffix | Reads older JSON pages after a pixel miss |
 | In progress | Content key | Concurrent ordinary requests can await one translation |
 
-The server keeps 20 recent **entries**, including URL aliases. Cache format `v9` is independent of app version `2.9.7`. New `p_*.json.gz` files contain gzip-compressed JSON. URL records and legacy pages use plain JSON. Successful backup, local and NLLB pages are eligible. A no-text page with an image may be saved. Errors and `skip` results are excluded.
+The server keeps 20 recent **entries**, including URL aliases. Cache format `v9` is independent of app version `2.9.8`. New `p_*.json.gz` files contain gzip-compressed JSON. URL records and legacy pages use plain JSON. Successful backup, local and NLLB pages are eligible. A detector-confirmed empty standalone page stores a small no_text marker. Neighbour context overrides that marker so split bubbles can still be drawn. Errors and `skip` results are excluded.
 
 Writes use a temporary file in the cache directory followed by atomic replacement. A permission error triggers up to three retries after 50, 200 and 500 ms. If the page write still fails, `save_failed` marks that response and a URL record can hold a full fallback copy. Disk failure can still prevent persistence. Check `server.log` for `[cache] save fail`.
 
@@ -207,6 +207,7 @@ There is no automatic disk eviction. Existing pages stay in their original forma
 | `installer/` | Inno Setup script, install / stop scripts, signed Firefox add-on |
 | `server/indictrans.py` and `server/casual.py` | Local English translation and conversational Hindi wording |
 | `tests/test_cache.py` | Isolated cache tests with mocked translation providers |
+| `tests/reader.test.cjs` | Simulated ordering, retries, timeout and saved response recovery |
 
 ## 9. Data and privacy
 

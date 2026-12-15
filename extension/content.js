@@ -40,10 +40,15 @@
   function lazySrc(img) {
     for (const a of LAZY) {
       const v = (img.getAttribute(a) || "").trim();
-      if (/^(https?:)?\/\//.test(v)) return new URL(v, location.href).href;
+      if (v && !/^(data:|blob:|#)/i.test(v)) {
+        try {
+          const url = new URL(v, location.href);
+          if (/^https?:$/.test(url.protocol)) return url.href;
+        } catch {}
+      }
     }
     // browser ka apna lazy-load: tab chhod do to image kabhi load nahi hoti, URL seedha bhejo
-    if (img.loading === "lazy" && /^https?:/.test(img.src)) return img.src;
+    if ((img.loading === "lazy" || !img.complete) && /^https?:/.test(img.src)) return img.src;
     return null;
   }
   // ---------- webtoon: site ne lambi image tukdon mein kaati, bubble do tukdon mein bat jaata hai ----------
@@ -152,7 +157,7 @@
   function isCandidate(img) {
     if (img.dataset.mtDone || seen.has(img)) return false;
     // screen par chhoti dikhne wali (thumbnails, ads) skip
-    if (img.getBoundingClientRect().width < 350) return false;
+    if (img.getBoundingClientRect().width < Math.min(350, innerWidth * 0.8)) return false;
     return loaded(img) || !!lazySrc(img);
   }
 
@@ -183,12 +188,18 @@
   }
 
   function enqueue(img) {
+    if (!on || !img.isConnected) return;
     reconcile(img);
-    if (!on || !isCandidate(img)) return;
+    if (empty.has(img)) {
+      if (empty.get(img) === sourceOf(img)) return;
+      empty.delete(img);
+      seen.delete(img);
+    }
+    if (!isCandidate(img)) return;
     seen.add(img);
     queue.push(img);
     badge(img, "wait");
-    pump();
+    schedulePump();
   }
 
   // ---------- loading parda: user ko dikhe ki page translate ho raha hai ----------
@@ -247,36 +258,65 @@
   addEventListener("resize", placeAll);
   setInterval(placeAll, 1000);  // lazy images load hone se layout khisakta hai
 
-  // ek saath 5 pages (AI ka intezaar parallel mein)
-  const WORKERS = 8;  // webtoon ke chhote tukde: zyada ek saath (server 6 tak ek AI request mein jodta hai)
-  let active = 0;
+  // Fetch concurrently but commit results in reading order.
+  let generation = 0, active = 0, scheduled = false;
+  let tail = Promise.resolve();
+  const WORKERS = 8;
+  const empty = new Map();
+  const sourceOf = img => (loaded(img) ? null : lazySrc(img)) || img.currentSrc || img.src;
+
+  function schedulePump() {
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => { scheduled = false; pump(); });
+  }
+
   function pump() {
-    if (limitUntil > Date.now()) {
-      for (const q of queue) badge(q, "limit");
-      clearTimeout(pump.t);
-      pump.t = setTimeout(pump, limitUntil - Date.now() + 3000);
-      return;
-    }
-    while (on && active < WORKERS && queue.length) {
-      // chapter upar se neeche, kram se (mouse/scroll kahin bhi ho)
-      queue.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+    if (!on || !queue.length || active >= WORKERS) return;
+    const top = new Map(queue.map(img => [img, img.getBoundingClientRect().top]));
+    queue.sort((a, b) => top.get(a) - top.get(b));
+    while (active < WORKERS && queue.length) {
       const img = queue.shift();
-      if (!img.isConnected) continue;
+      if (!img.isConnected) { seen.delete(img); badge(img, null); continue; }
+      const id = generation;
+      const before = tail;
       active++;
-      // 3 min mein jawab na aaye to chhod do (server limit khulne ka intezaar karta hai), phir dobara
-      const timeout = new Promise((r) => setTimeout(() => r("timeout"), 180000));
-      Promise.race([processImage(img), timeout]).then((r) => {
-        if (r === "timeout") { console.warn("[manga-tr] timeout", img.src); retryLater(img); }
+      tail = processImage(img, before, id, !tries.has(img)).catch(e => {
+        console.warn("[manga-tr]", e);
       }).finally(() => {
+        if (id !== generation) return;
         active--;
-        pump();
-        if (!active && !queue.length && !badges.size && originals.size >= 3) prefetchNext();
+        schedulePump();
+        if (!active && !queue.length && !badges.size && !gaveUp.size && originals.size >= 3) prefetchNext();
       });
     }
   }
 
-  // fail hua page khud dobara bhejo (scroll ka intezaar nahi): 15s, 45s, 90s baad
-  const tries = new WeakMap();
+  // A lost reply used to leave a spinner even after the server saved the page.
+  async function requestPage(msg, img, id) {
+    let timer, probe, checking = false;
+    const rescue = new Promise((resolve, reject) => {
+      timer = msg.probe ? setTimeout(() => resolve(null), 5500)
+        : setTimeout(() => reject(new Error("Page timed out")), 75000);
+      if (msg.url && !msg.fresh && !msg.probe) probe = setInterval(async () => {
+        if (checking || id !== generation || !img.isConnected) return;
+        checking = true;
+        try {
+          const r = await chrome.runtime.sendMessage({ type: "translate", url: msg.url, probe: true });
+          if (r?.image || (r?.no_text && !msg.prev.length && !msg.next.length)) resolve(r);
+        } catch {} finally { checking = false; }
+      }, 8000);
+    });
+    try {
+      return await Promise.race([chrome.runtime.sendMessage(msg), rescue]);
+    } finally {
+      clearTimeout(timer);
+      clearInterval(probe);
+    }
+  }
+
+  // fail hua page khud dobara bhejo (scroll ka intezaar nahi): 3s, 10s, 25s, 45s, phir har minute
+  let tries = new WeakMap();
   const gaveUp = new Set();
   // tab par wapas aaye: jo pages chhoot gaye the (screenshot ki zaroorat thi) unhe phir se
   document.addEventListener("visibilitychange", () => {
@@ -287,9 +327,14 @@
   function retryLater(img) {
     const n = (tries.get(img) || 0) + 1;
     tries.set(img, n);
-    if (n > 3) { console.warn("[manga-tr] 3 baar fail, tab par wapas aane par dobara", img.src); gaveUp.add(img); badge(img, null); return; }
-    badge(img, "wait");
-    setTimeout(() => { seen.delete(img); if (on) enqueue(img); }, [15000, 45000, 90000][n - 1]);
+    const id = generation;
+    if (n > 3) { gaveUp.add(img); badge(img, null); }
+    else badge(img, "wait");
+    setTimeout(() => {
+      if (!on || id !== generation || img.dataset.mtDone || (n > 3 && !gaveUp.delete(img))) return;
+      seen.delete(img);
+      enqueue(img);
+    }, [10000, 25000, 45000][n - 1] || 60000);
   }
 
   // ---------- right-click "dobara translate": cache chhod ke naya ----------
@@ -309,6 +354,7 @@
     seen.delete(img);
     tries.delete(img);
     gaveUp.delete(img);
+    empty.delete(img);
     fresh.add(img);
     const go = () => enqueue(img);
     if (img.complete && img.naturalWidth) setTimeout(go, 50);
@@ -377,29 +423,58 @@
     return full ? { x: r.left, y: r.top, w: r.width, h: r.height, vw: innerWidth } : null;
   }
 
-  async function processImage(img) {
+  async function processImage(img, before, id, retry = true) {
     const lazy = loaded(img) ? null : lazySrc(img);
     const src = lazy || img.currentSrc || img.src;
     badge(img, "work");
     let ok = false;
     try {
       const saved = !fresh.has(img) && recent.get(src);
-      const msg = { type: "translate", image: lazy || saved ? null : canvasBase64(img), fresh: fresh.delete(img) };
-      const prev = lazy ? [] : stack(img, -1), next = lazy ? [] : stack(img, 1);
+      // Probe before copying a large canvas or asking for neighbouring strips.
+      let cached;
+      if (!saved && !fresh.has(img) && /^https?:/.test(src)) {
+        cached = await requestPage({ type: "translate", url: src, probe: true }, img, id);
+        if (id !== generation) return;
+        if (!cached?.image && !cached?.no_text) cached = null;
+      }
+      const neighbours = !lazy && !saved && (!cached || cached.no_text || cached.spill);
+      const prev = neighbours ? stack(img, -1) : [], next = neighbours ? stack(img, 1) : [];
+      if (cached?.no_text && (prev.length || next.length)) cached = null;
+      const msg = { type: "translate", image: lazy || saved || cached ? null : canvasBase64(img), fresh: fresh.delete(img), checked: true };
       msg.prev = prev.map((n) => ({ src: n.src }));
       msg.next = next.map((n) => ({ src: n.src }));
       if (/^https?:/.test(src)) msg.url = src;  // agla chapter pehle se translate hua ho to seedha cache
-      if (lazy && !saved) {
+      if (lazy && !saved && !cached) {
         msg.src = lazy;
-        if ((tries.get(img) || 0) >= 1) { gaveUp.add(img); badge(img, "wait"); return; }  // 403: load hone ka intezaar
-      } else if (!saved && !msg.image) {
+      } else if (!saved && !cached && !msg.image) {
         if (/^https?:/.test(src)) msg.src = src;
         msg.rect = fullRect(img);
       }
-      const res = saved ? null : await chrome.runtime.sendMessage(msg);
-      // OFF ho gaya, ya timeout ke baad dobara bheja hua page pehle hi lag gaya: purana jawab mat lagao
-      if (!on || img.dataset.mtDone) return;
-      if (src !== (loaded(img) ? img.currentSrc || img.src : lazySrc(img) || img.currentSrc || img.src)) {
+      let res = cached;
+      if (!saved && !res) {
+        if (limitUntil > Date.now() && !msg.fresh) {
+          res = { retry_after: Math.max(1, Math.ceil((limitUntil - Date.now()) / 1000)), busy: limitBusy };
+        } else {
+          res = await requestPage(msg, img, id);
+        }
+      }
+      if (id !== generation) return;
+      if (!saved && (!res || res.provider === "skip" ||
+          (!res.image && !res.error && !res.retry_after && res.bubbles !== 0 && !res.no_text))) {
+        throw new Error("No usable translation response");
+      }
+      if (res?.error && !res.retry_after) throw new Error(res.error);
+      if (res?.no_text && img.isConnected && src === sourceOf(img)) {
+        empty.set(img, src);
+        tries.delete(img);
+        ok = true;
+        return;
+      }
+      if (img.isConnected) badge(img, "wait");
+      await before;
+      if (id !== generation || !on || img.dataset.mtDone) return;
+      if (!img.isConnected) { seen.delete(img); badge(img, null); return; }
+      if (src !== sourceOf(img)) {
         seen.delete(img);
         badge(img, null);
         enqueue(img);
@@ -424,6 +499,7 @@
         for (const a in lazyAttrs) img.setAttribute(a, hindi);
         if (!showOriginal) img.src = hindi;
         ok = true;
+        tries.delete(img);
         if (!saved) addSpills(res, img, prev, next);
         compose(img);
       } else if (res && res.retry_after) {
@@ -431,20 +507,29 @@
         limitUntil = Math.max(limitUntil, Date.now() + res.retry_after * 1000);
         limitBusy = !!res.busy;
         badge(img, "limit");
-        setTimeout(() => { seen.delete(img); if (on && !img.dataset.mtDone) enqueue(img); }, res.retry_after * 1000 + 3000);
-      } else if (res && res.error) {
-        console.warn("[manga-tr]", res.error);
-        retryLater(img);
+        setTimeout(() => { if (id !== generation) return; seen.delete(img); if (on && !img.dataset.mtDone) enqueue(img); }, res.retry_after * 1000 + 3000);
+
       } else if (res) {
         // is page par translate karne ko kuch nahi (bina text ka page / patli patti): waisa hi rehne do
-        img.dataset.mtDone = "1";
+        tries.delete(img);
+        empty.set(img, src);
         ok = true;
       }
     } catch (e) {
+      if (id !== generation) return;
       console.warn("[manga-tr]", e);
-      retryLater(img);  // background so gaya / error: thodi der baad dobara
+      if (retry && img.isConnected) {
+        // Keep the page's place for the first retry, without blocking forever.
+        badge(img, "wait");
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        if (id !== generation) return;
+        if (!img.isConnected) { seen.delete(img); badge(img, null); return; }
+        return processImage(img, before, id, false);
+      }
+      retryLater(img);
     } finally {
-      if (ok || !on) badge(img, null);
+      if (id === generation && (ok || !on)) badge(img, null);
+      await before;
     }
   }
 
@@ -468,13 +553,19 @@
   let scanTimer = null;
   function scan() {
     // lazy URL download se mana (403) hua tha, ab image page par load ho gayi: is baar seedha usi se
-    for (const img of gaveUp) if (loaded(img)) { gaveUp.delete(img); tries.delete(img); seen.delete(img); }
+    for (const img of empty.keys()) if (!img.isConnected) { empty.delete(img); seen.delete(img); }
+    for (const img of gaveUp) if (!img.isConnected) { gaveUp.delete(img); seen.delete(img); }
+    for (const img of badges.keys()) if (!img.isConnected) badge(img, null);
     document.querySelectorAll("img").forEach(enqueue);
   }
 
   function watch(img) {
     reconcile(img);
     io.observe(img);
+    if (!img.complete) img.addEventListener("load", () => {
+      if (gaveUp.delete(img)) { tries.delete(img); seen.delete(img); }
+      enqueue(img);
+    }, { once: true });
   }
 
   function start() {
@@ -493,11 +584,11 @@
     // infinite scroll / naye pages
     mo = new MutationObserver((muts) => {
       for (const m of muts) {
-        if (m.type === "attributes" && m.target.tagName === "IMG") reconcile(m.target);
+        if (m.type === "attributes" && m.target.tagName === "IMG") enqueue(m.target);
         for (const n of m.addedNodes) {
-        if (n.nodeType !== 1) continue;
-        if (n.tagName === "IMG") watch(n);
-        else if (n.querySelectorAll) n.querySelectorAll("img").forEach(watch);
+          if (n.nodeType !== 1) continue;
+          if (n.tagName === "IMG") watch(n);
+          else if (n.querySelectorAll) n.querySelectorAll("img").forEach(watch);
         }
       }
     });
@@ -512,6 +603,13 @@
     if (mo) mo.disconnect();
     io = mo = null;
     clearInterval(scanTimer);
+    generation++;
+    active = 0;
+    tail = Promise.resolve();
+    tries = new WeakMap();
+    empty.clear();
+    gaveUp.clear();
+    limitUntil = 0;
     queue.length = 0;
     badges.forEach((el) => el.remove());
     badges.clear();
@@ -524,7 +622,7 @@
       return;
     }
     if (msg.type === "progress") {
-      const done = [...originals.keys()].filter((i) => i.isConnected).length;
+      const done = [...originals.keys(), ...empty.keys()].filter(i => i.isConnected).length;
       sendResponse({ done, total: done + badges.size + gaveUp.size, failed: gaveUp.size, limitMin: limitUntil > Date.now() ? Math.ceil((limitUntil - Date.now()) / 60000) : 0, limitBusy });
       return;
     }
