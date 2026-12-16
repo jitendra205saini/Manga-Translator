@@ -27,6 +27,33 @@ def png(level, color="white"):
     return buf.getvalue()
 
 
+class SeamTests(unittest.TestCase):
+    def render(self, edits):
+        img = Image.new("RGB", (100, 140), "white")
+        out = img.copy()
+        for xy, color in edits:
+            out.putpixel(xy, color)
+        with patch.object(tr, "render_ml", return_value=out), patch.object(tr, "save_debug"):
+            return tr._render_page(img, [{"box": [30, 20, 60, 120]}], ["test"],
+                                   None, "en", "test", 100, 100, 20, 20, 1, 1)
+
+    def test_ink_crosses_both_edges_outside_original_box(self):
+        import base64
+        result = self.render([((4, 19), (255, 255, 254)), ((90, 120), (0, 0, 0)),
+                              ((99, 139), (10, 20, 30))])
+        up, down = result["spill"]
+        self.assertEqual((up["dir"], down["dir"]), ("prev", "next"))
+        self.assertEqual(up["rects"], [[4, 19, 5, 20]])
+        self.assertEqual(down["rects"], [[90, 0, 100, 20]])
+        layer = Image.open(io.BytesIO(base64.b64decode(down["patch"])))
+        self.assertEqual(layer.size, (100, 20))
+        self.assertEqual(layer.getpixel((99, 19)), (10, 20, 30, 255))
+        self.assertEqual(layer.getpixel((94, 9))[3], 0)
+
+    def test_no_spill_for_changes_inside_page(self):
+        self.assertNotIn("spill", self.render([((50, 119), (0, 0, 0))]))
+
+
 class CacheTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

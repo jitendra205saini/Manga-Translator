@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.10.0-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.10.1-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.hinglish.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.hinglish.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -65,7 +65,7 @@ Sirf tab mein maujood processed images save hoti hain. Purani cache ko chapter m
 | Aap kya karte ho | App kya karta hai |
 |---|---|
 | Chapter kholte ho | Bade page images ko upar se neeche queue mein daalta hai. Popup mein progress, retries aur usage dikhta hai. |
-| Webtoon padhte ho | Do images mein kata bubble padhne ke liye aas-paas ke strips jodta hai. |
+| Webtoon padhte ho | Kate bubble aur SFX ke liye dono taraf 500 px tak ke loaded strips jodta hai. Sirf badle hue pixels padosi image par lagte hain. |
 | Original dekhna hai | **Alt+O** se original aur Hindi badlo. **Alt+T** se translation on ya off karo. |
 | Chapter dobara kholte ho | Pehle saved URL check hota hai. Page na mile toh image ka content check hota hai. |
 | Ek page galat hai | Image par right-click karke **Translate this page again** chuno. |

@@ -92,10 +92,14 @@
   // padosi ka kata bubble is page par: target img -> Map(source img -> [{url, rects, y0, s}])
   const spills = new Map();
   function addSpills(res, own, prev, next) {
-    if (!res.spill || !res.ctx) return;
     const W = own.naturalWidth;
     const touched = new Set();
-    for (const sp of res.spill) {
+    // A redo can move the spill to another strip or remove it entirely.
+    for (const [target, sources] of spills) {
+      if (sources.delete(own)) touched.add(target);
+      if (!sources.size) spills.delete(target);
+    }
+    for (const sp of (res.ctx && res.spill) || []) {
       const isPrev = sp.dir === "prev";
       const url = "data:image/png;base64," + sp.patch;
       const list = (isPrev ? prev : next).slice(0, res.ctx[isPrev ? 0 : 1]);
@@ -113,7 +117,19 @@
         acc += hs[k];
       });
     }
-    for (const t of touched) compose(t);
+    for (const t of touched) {
+      if (spills.has(t)) {
+        compose(t);
+        continue;
+      }
+      const o = originals.get(t);
+      if (!o?.base) continue;
+      o.tok = (o.tok || 0) + 1;
+      o.hindi = o.base;
+      remember(o.url, o.base);
+      for (const a in o.lazyAttrs || {}) t.setAttribute(a, o.base);
+      if (!showOriginal) t.src = o.base;
+    }
   }
   const loadImg = (u) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = u; });
   async function compose(t) {

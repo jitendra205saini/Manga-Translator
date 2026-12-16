@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.10.0-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.10.1-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -65,7 +65,7 @@ Only processed images present in the tab are saved. Readers that unload pages ma
 | While reading | What happens |
 |---|---|
 | Open a chapter | Eligible images enter a top-to-bottom queue. The popup shows progress, retries and provider usage. |
-| Read a webtoon | Neighbouring strips help reconstruct bubbles that cross an image boundary. |
+| Read a webtoon | The server uses up to 500 pixels of loaded neighbouring strips on each side. It overlays only changed pixels across the cut, including rotated sound effects and lettering outside the detected text box. |
 | Compare dialogue | **Alt+O** switches between original images and Hindi. **Alt+T** toggles translation. |
 | Reopen a chapter | The server checks saved URLs first, then checks image content on a miss. |
 | Correct one page | Right-click the image and choose **Translate this page again** to request a fresh result. |

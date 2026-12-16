@@ -16,7 +16,7 @@ function reader(send, probe = () => ({cached:false})) {
   };
   const code = fs.readFileSync("extension/content.js", "utf8").replace(/\}\)\(\);\s*$/, `
     on = true; badge = report; canvasBase64 = () => "png"; stack = () => [];
-    prefetchNext = () => {}; window.api = { enqueue, stop, empty, saveChapter, library, doc:document };
+    prefetchNext = () => {}; window.api = { addSpills, spills, originals, enqueue, stop, empty, saveChapter, library, doc:document };
   })();`);
   vm.runInNewContext(code, ctx);
   function image(n) {
@@ -153,4 +153,15 @@ test("failed page uploads cannot publish an incomplete chapter", async () => {
   await tick();
   await assert.rejects(r.saveChapter(), /No space/);
   assert.equal(published, false);
+});
+
+test("redo without spill restores the neighbour and invalidates pending draws", () => {
+  const r = reader(() => null), owner = r.image(1), target = r.image(2);
+  const o = {url: target.src, base: "data:base", hindi: "data:old", tok: 1};
+  r.originals.set(target, o);
+  r.spills.set(target, new Map([[owner, []]]));
+  r.addSpills({}, owner, [], []);
+  assert.equal(target.src, o.base);
+  assert.equal(o.tok, 2);
+  assert.equal(r.spills.size, 0);
 });

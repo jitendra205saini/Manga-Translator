@@ -1,4 +1,4 @@
-# Manga Translator architecture · v2.10.0
+# Manga Translator architecture · v2.10.1
 
 [English guide](../README.md) · [Hinglish guide](../README.hinglish.md) · [Cache tests](../tests/test_cache.py)
 
@@ -179,7 +179,7 @@ A Gemini key may be temporarily unavailable while another key remains usable. Th
 | Legacy | MD5 of original bytes with the same language, version and context suffix | Reads older JSON pages after a pixel miss |
 | In progress | Content key | Concurrent ordinary requests can await one translation |
 
-The server keeps 20 recent **entries**, including URL aliases. Cache format `v9` is independent of app version `2.10.0`. New `p_*.json.gz` files contain gzip-compressed JSON. URL records and legacy pages use plain JSON. Successful backup, local and NLLB pages are eligible. A detector-confirmed empty standalone page stores a small no_text marker. Neighbour context overrides that marker so split bubbles can still be drawn. Errors and `skip` results are excluded.
+The server keeps 20 recent **entries**, including URL aliases. Cache format `v9` is independent of app version `2.10.1`. New `p_*.json.gz` files contain gzip-compressed JSON. URL records and legacy pages use plain JSON. Successful backup, local and NLLB pages are eligible. A detector-confirmed empty standalone page stores a small no_text marker. Neighbour context overrides that marker so split bubbles can still be drawn. Errors and `skip` results are excluded.
 
 Writes use a temporary file in the cache directory followed by atomic replacement. A permission error triggers up to three retries after 50, 200 and 500 ms. If the page write still fails, `save_failed` marks that response and a URL record can hold a full fallback copy. Disk failure can still prevent persistence. Check `server.log` for `[cache] save fail`.
 

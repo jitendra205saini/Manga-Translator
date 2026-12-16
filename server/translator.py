@@ -12,7 +12,7 @@ import tempfile
 import time
 from collections import OrderedDict
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 import detector
 import mangaocr
@@ -774,17 +774,22 @@ def _render_page(img, groups, hindi, pre, lang, provider, own_w, own_h, L, R, n_
     save_debug(img, out)
     spill = []
     if L or R:
-        # jo bubble padosi page tak jaata hai: uska woh hissa padosi par chipkane ke liye
-        P = 10
-        up = [_region(g) for g in groups if _region(g)[1] < L]
-        if up:
-            spill.append({"dir": "prev", "patch": _b64png(out.crop((0, 0, own_w, L))),
-                          "rects": [[max(0, b[0] - P), max(0, b[1] - P), min(own_w, b[2] + P), L] for b in up]})
-        dn = [_region(g) for g in groups if _region(g)[3] > L + own_h]
-        if dn:
-            y0 = L + own_h
-            spill.append({"dir": "next", "patch": _b64png(out.crop((0, y0, own_w, y0 + R))),
-                          "rects": [[max(0, b[0] - P), 0, min(own_w, b[2] + P), min(R, b[3] - y0 + P)] for b in dn]})
+        # Rotated lettering and erasure can extend beyond OCR boxes.
+        # Keep strip coordinates but preserve unrelated neighbour pixels.
+        for direction, top, height in (("prev", 0, L), ("next", L + own_h, R)):
+            if not height:
+                continue
+            area = (0, top, own_w, top + height)
+            patch = out.crop(area).convert("RGB")
+            diff = ImageChops.difference(img.crop(area).convert("RGB"), patch)
+            bounds = diff.getbbox()
+            if bounds:
+                r, g, b = diff.split()
+                mask = ImageChops.lighter(ImageChops.lighter(r, g), b)
+                layer = Image.new("RGBA", patch.size)
+                layer.paste(patch, (0, 0), mask.point(lambda v: 255 if v else 0))
+                spill.append({"dir": direction, "patch": _b64png(layer),
+                              "rects": [list(bounds)]})
         out = out.crop((0, L, own_w, L + own_h))
     result = {"image": _b64png(out), "lang": lang, "bubbles": len(groups), "provider": provider}
     if spill:
