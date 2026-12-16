@@ -1,4 +1,4 @@
-# Manga Translator architecture · v2.9.8
+# Manga Translator architecture · v2.10.0
 
 [English guide](../README.md) · [Hinglish guide](../README.hinglish.md) · [Cache tests](../tests/test_cache.py)
 
@@ -179,7 +179,7 @@ A Gemini key may be temporarily unavailable while another key remains usable. Th
 | Legacy | MD5 of original bytes with the same language, version and context suffix | Reads older JSON pages after a pixel miss |
 | In progress | Content key | Concurrent ordinary requests can await one translation |
 
-The server keeps 20 recent **entries**, including URL aliases. Cache format `v9` is independent of app version `2.9.8`. New `p_*.json.gz` files contain gzip-compressed JSON. URL records and legacy pages use plain JSON. Successful backup, local and NLLB pages are eligible. A detector-confirmed empty standalone page stores a small no_text marker. Neighbour context overrides that marker so split bubbles can still be drawn. Errors and `skip` results are excluded.
+The server keeps 20 recent **entries**, including URL aliases. Cache format `v9` is independent of app version `2.10.0`. New `p_*.json.gz` files contain gzip-compressed JSON. URL records and legacy pages use plain JSON. Successful backup, local and NLLB pages are eligible. A detector-confirmed empty standalone page stores a small no_text marker. Neighbour context overrides that marker so split bubbles can still be drawn. Errors and `skip` results are excluded.
 
 Writes use a temporary file in the cache directory followed by atomic replacement. A permission error triggers up to three retries after 50, 200 and 500 ms. If the page write still fails, `save_failed` marks that response and a URL record can hold a full fallback copy. Disk failure can still prevent persistence. Check `server.log` for `[cache] save fail`.
 
@@ -214,3 +214,11 @@ There is no automatic disk eviction. Existing pages stay in their original forma
 The server directory holds `config.json` (keys and settings), `memory.json` (series context), `usage.json` (counters), `cache/` (translated pages), `models/` and `server.log`. Logs can contain dialogue. Keep these files private. Back up the cache as a directory so references and page data stay together. Uninstalling removes the installed application directory.
 
 Vision providers can receive marked page images, dialogue and series context. Text providers receive text. To process English pages locally after downloading the models, enable Local AI and disable Gemini, Groq and Backup. Fetching manga pages and checking for updates can still require a network connection.
+
+## 10. Offline library
+
+The popup starts an explicit save in the current content script. The script sorts processed images by page position and sends the rendered Hindi PNG or original text-free page through the background worker. The worker uses the chapter URL hash as its ID and sends the tab title and site name to the local server. Readers that recycle elements may expose only part of a chapter.
+
+The local reader at [Offline library](http://127.0.0.1:47391/library) reads server/library/books.sqlite3. This file is separate from the translation cache. Images are keyed by SHA-256 and a transaction publishes the ordered page list only when all images exist. A shorter list cannot overwrite a longer save. Unreferenced uploads older than a day are collected on the next successful save.
+
+Opening a chapter records the last page and reading time. Removing it clears its history and favourite flag while retaining images used by other chapters. The library is excluded from Git and installer inputs. Quit the app and back up the library directory before uninstalling.

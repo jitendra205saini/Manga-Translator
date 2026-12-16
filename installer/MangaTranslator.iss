@@ -1,6 +1,6 @@
 ; Inno Setup script. Build: installer\build.bat  ->  installer\Output\MangaTranslator-Setup.exe
 #define AppName "Manga Translator"
-#define AppVersion "2.9.8"
+#define AppVersion "2.10.0"
 #define Root ".."
 
 [Setup]
@@ -33,7 +33,7 @@ Name: "autostart"; Description: "Start Manga Translator automatically when Windo
 
 [Files]
 Source: "{#Root}\server\*"; DestDir: "{app}\server"; Flags: recursesubdirs ignoreversion; \
-  Excludes: "models,cache,debug,bin,fonts\*.ttf,__pycache__,config.json,memory.json,usage.json,*.log"
+  Excludes: "models,cache,library,debug,bin,fonts\*.ttf,__pycache__,config.json,memory.json,usage.json,*.log"
 Source: "{#Root}\extension\*"; DestDir: "{app}\extension"; Flags: recursesubdirs ignoreversion
 Source: "{#Root}\installer\install.ps1"; DestDir: "{app}\installer"; Flags: ignoreversion
 Source: "{#Root}\installer\stop.ps1"; DestDir: "{app}\installer"; Flags: ignoreversion
@@ -50,6 +50,7 @@ Type: files; Name: "{userstartup}\Manga Translator server.lnk"
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\server\tray.py"""; \
   WorkingDir: "{app}\server"; IconFilename: "{app}\extension\icons\icon.ico"
+Name: "{group}\Offline library"; Filename: "http://127.0.0.1:47391/library"; IconFilename: "{app}\extension\icons\icon.ico"
 Name: "{group}\API keys"; Filename: "http://127.0.0.1:47391/setup"; IconFilename: "{app}\extension\icons\icon.ico"
 Name: "{group}\Add extension to browser"; Filename: "{app}\installer\browser.html"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"

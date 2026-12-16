@@ -616,14 +616,60 @@
     restoreAll();
   }
 
+  const library = { busy: false, message: "" };
+  async function saveChapter() {
+    if (!on) throw Error("Turn translation on first.");
+    scan();
+    const url = location.href, id = generation;
+    const pending = () => active || queue.length || badges.size || gaveUp.size;
+    if (pending()) throw Error("Wait for the remaining pages to finish, then save.");
+    const ordered = () => [...document.images].filter(i => originals.has(i) || empty.has(i))
+      .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+    const images = ordered();
+    if (!images.length) throw Error("No pages found. Load the chapter first.");
+    const snapshot = images.map(i => originals.get(i)?.hindi || empty.get(i));
+    const pages = [];
+    const check = () => {
+      if (!on || id !== generation || url !== location.href || pending())
+        throw Error("Chapter changed. Wait for all pages and save again.");
+    };
+    for (const [index, img] of images.entries()) {
+      check();
+      library.message = "Saving page " + (index + 1) + " of " + images.length;
+      const src = empty.get(img);
+      const image = src ? (loaded(img) && sourceOf(img) === src ? canvasBase64(img) : null)
+                        : originals.get(img)?.hindi?.split(",")[1];
+      const result = await chrome.runtime.sendMessage({ type: "libraryPage", image, src });
+      if (!result?.key) throw Error(result?.error || "Could not save a page.");
+      pages.push(result.key);
+    }
+    check();
+    const final = ordered();
+    if (images.length !== final.length || final.some((img, i) =>
+        images[i] !== img || snapshot[i] !== (originals.get(img)?.hindi || empty.get(img))))
+      throw Error("Page layout changed. Save again after loading finishes.");
+    const result = await chrome.runtime.sendMessage({ type: "libraryBook", pages });
+    if (!result?.count) throw Error(result?.error || "Chapter could not be saved.");
+    library.message = "Saved " + result.count + " pages on this PC.";
+  }
+
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg.type === "saveChapter") {
+      if (!library.busy) {
+        library.busy = true;
+        library.message = "Checking pages…";
+        saveChapter().catch(e => { library.message = e.message; }).finally(() => { library.busy = false; });
+      }
+      sendResponse(library);
+      return;
+    }
     if (msg.type === "redo") {
       sendResponse({ ok: on && redo(msg.srcUrl) });
       return;
     }
     if (msg.type === "progress") {
       const done = [...originals.keys(), ...empty.keys()].filter(i => i.isConnected).length;
-      sendResponse({ done, total: done + badges.size + gaveUp.size, failed: gaveUp.size, limitMin: limitUntil > Date.now() ? Math.ceil((limitUntil - Date.now()) / 60000) : 0, limitBusy });
+      sendResponse({ library, done, total: done + badges.size + gaveUp.size, failed: gaveUp.size, limitMin: limitUntil > Date.now() ? Math.ceil((limitUntil - Date.now()) / 60000) : 0, limitBusy });
       return;
     }
     if (msg.type === "toggleOriginal") {

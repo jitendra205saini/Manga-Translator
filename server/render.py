@@ -2,6 +2,8 @@
 import dllfix  # noqa: F401  (PIL se pehle)
 import os
 import re
+import threading
+from contextvars import ContextVar
 
 import cv2
 import numpy as np
@@ -17,7 +19,7 @@ FONT_CANDIDATES = [
 ]
 FONT_PATH = next((p for p in FONT_CANDIDATES if os.path.exists(p)), None)
 HAS_RAQM = features.check("raqm")
-_fonts = {}
+_fonts = threading.local()
 
 
 # bubble ke style ke hisaab se Hindi font (sab SIL OFL, server/fonts mein): (file, variable weight)
@@ -30,7 +32,7 @@ STYLE_FONTS = {
     "elegant": ("RozhaOne-Regular.ttf", None),
 }
 STYLE_NAMES = ["normal", "shout", "whisper", "thought", "narration", "scary", "elegant"]
-_style = ["normal"]  # abhi kaunsa bubble likh rahe hain (render_ml set karta hai)
+_style = ContextVar("bubble_style", default="normal")
 
 
 def split_style(text):
@@ -46,10 +48,13 @@ def get_font(size, weight=b"SemiBold"):
     if FONT_PATH is None:
         raise RuntimeError("Devanagari font nahi mila. server/fonts mein NotoSansDevanagari-Regular.ttf rakho.")
     path = FONT_PATH
-    sf = STYLE_FONTS.get(_style[0])
+    sf = STYLE_FONTS.get(_style.get())
     if sf and os.path.exists(os.path.join(FONT_DIR, sf[0])) and weight == b"SemiBold":
         path, weight = os.path.join(FONT_DIR, sf[0]), (sf[1] or weight)
-    font = _fonts.get((size, weight, path))
+    if not hasattr(_fonts, "cache"):
+        _fonts.cache = {}
+    cache = _fonts.cache
+    font = cache.get((size, weight, path))
     if font is None:
         layout = ImageFont.Layout.RAQM if HAS_RAQM else ImageFont.Layout.BASIC
         font = ImageFont.truetype(path, size, layout_engine=layout)
@@ -58,7 +63,9 @@ def get_font(size, weight=b"SemiBold"):
                 font.set_variation_by_name(weight)
         except Exception:
             pass  # variable font nahi
-        _fonts[(size, weight, path)] = font
+        if len(cache) >= 96:
+            cache.pop(next(iter(cache)))
+        cache[(size, weight, path)] = font
     return font
 
 
@@ -77,12 +84,16 @@ def luminance(c):
     return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
 
 
-def wrap_text(draw, text, font, max_w):
-    words = text.split()
+def wrap_text(draw, text, font, max_w, lengths=None):
+    words = re.sub(r"\s+([,।!?…:;])", r"\1", text).split()
+    if lengths is None:
+        lengths = {}
     lines, cur = [], ""
     for word in words:
         trial = word if not cur else cur + " " + word
-        if draw.textlength(trial, font=font) <= max_w:
+        if trial not in lengths:
+            lengths[trial] = draw.textlength(trial, font=font)
+        if lengths[trial] <= max_w:
             cur = trial
         else:
             if cur:
@@ -93,21 +104,23 @@ def wrap_text(draw, text, font, max_w):
     return lines
 
 
-def balanced_wrap(draw, text, font, max_w):
+def balanced_wrap(draw, text, font, max_w, lengths=None):
     """Utni hi lines jitni greedy wrap deta, par sab lines lagbhag barabar chaudai ki
     (aakhri line mein akela shabd na latke). Bubble oval hai, isliye beech wali line thodi lambi chal jaati hai."""
-    lines = wrap_text(draw, text, font, max_w)
+    if lengths is None:
+        lengths = {}
+    lines = wrap_text(draw, text, font, max_w, lengths)
     n = len(lines)
     if n <= 1:
         return lines
     lo, hi = max_w * 0.4, max_w
     for _ in range(9):
         mid = (lo + hi) / 2
-        if len(wrap_text(draw, text, font, mid)) <= n:
+        if len(wrap_text(draw, text, font, mid, lengths)) <= n:
             hi = mid
         else:
             lo = mid
-    return wrap_text(draw, text, font, hi)
+    return wrap_text(draw, text, font, hi, lengths)
 
 
 def _line_fg(fg, i, n):
@@ -119,31 +132,11 @@ def _line_fg(fg, i, n):
 
 
 def draw_in_box(draw, text, box, fg, bg, thickness):
-    x0, y0, x1, y1 = box
-    bw, bh = max(1, x1 - x0), max(1, y1 - y0)
-    max_size = int(max(12, min(thickness * 1.1 if thickness else 40, bh * 0.6, 42)))
-    min_size = 10
-
-    chosen = None
-    for size in range(max_size, min_size - 1, -1):
-        font = get_font(size)
-        lines = balanced_wrap(draw, text, font, bw)
-        lh = int(size * 1.25)
-        if len(lines) * lh <= bh and all(draw.textlength(l, font=font) <= bw for l in lines):
-            chosen = (font, lines, lh, size)
-            break
-    if chosen is None:
-        font = get_font(min_size)
-        chosen = (font, balanced_wrap(draw, text, font, bw), int(min_size * 1.25), min_size)
-
-    font, lines, lh, size = chosen
-    cx = (x0 + x1) / 2
-    y = (y0 + y1) / 2 - len(lines) * lh / 2
-    stroke = max(1, size // 8)  # bg color ki outline: box se bahar jaye to bhi padhne mein aaye
-    for i, line in enumerate(lines):
-        draw.text((cx, y + lh / 2), line, font=font, fill=_line_fg(fg, i, len(lines)), anchor="mm",
-                  stroke_width=stroke, stroke_fill=bg)
-        y += lh
+    x0, y0, x1, y1 = map(int, box)
+    w, h = x1 - x0, y1 - y0
+    if w <= 0 or h <= 0:
+        return False
+    return _typeset(draw, text, None, x0, y0, w, h, fg, bg, thickness)
 
 
 def is_sfx(text):
@@ -152,28 +145,14 @@ def is_sfx(text):
     return text.startswith("\x01") and 0 < len(t) <= 16
 
 
-def draw_sfx(draw, text, box):
-    """SFX: box jitna bada, mota (ExtraBold), kaala text + moti safed outline, jaise comic SFX."""
+def draw_sfx(draw, text, box, fg=(0, 0, 0)):
+    """Keep the original ink and give the sound effect a contrasting outline."""
     x0, y0, x1, y1 = box
-    bw, bh = max(1, x1 - x0), max(1, y1 - y0)
-    # khada (vertical) SFX box: Hindi seedhi likhte hain, isliye box ki chaudai se thoda bahar ja sakte hain
-    # SFX art ke upar hota hai: box se thoda (30%) bahar jaana theek, chhota padhne layak na rahe wo bura
-    bw_eff = max(int(bw * 1.3), int(bh * 0.9)) if bh > 1.6 * bw else int(bw * 1.3)
-    size = int(min(bh * 0.85, 110))
-    while size > 14:
-        font = get_font(size, b"ExtraBold")
-        if draw.textlength(text, font=font) <= bw_eff * 0.95:
-            break
-        size -= 2
-    font = get_font(size, b"ExtraBold")
-    stroke = max(2, size // 7)
-    # page ke kinare se bahar na jaye
-    W, H = draw.im.size
-    half = draw.textlength(text, font=font) / 2 + stroke + 2
-    cx = min(max((x0 + x1) / 2, half), W - half)
-    cy = min(max((y0 + y1) / 2, size * 0.6), H - size * 0.6)
-    draw.text((cx, cy), text, font=font, fill=(0, 0, 0), anchor="mm",
-              stroke_width=stroke, stroke_fill=(255, 255, 255))
+    w, h = x1 - x0, y1 - y0
+    if min(w, h) <= 0:
+        return False
+    stroke_color = (255, 255, 255) if luminance(fg) < 145 else (0, 0, 0)
+    return _typeset(draw, text, None, x0, y0, w, h, fg, stroke_color, h, sfx=True)
 
 
 def line_mask(arr, box):
@@ -190,18 +169,105 @@ def line_mask(arr, box):
     return cv2.dilate(hor | ver, np.ones((3, 3), np.uint8), iterations=1)
 
 
-def _fits(inner, cx, cy, lines, widths, lh):
-    """Har line ka rectangle bubble (inner mask) ke andar hai?"""
-    H, W = inner.shape
-    top = cy - len(lines) * lh / 2
-    for i, w in enumerate(widths):
-        y0, y1 = int(top + i * lh), int(top + (i + 1) * lh)
-        x0, x1 = int(cx - w / 2), int(cx + w / 2)
-        if x0 < 0 or y0 < 0 or x1 >= W or y1 >= H:
+def _slot(area, y, height, width, center):
+    """A contiguous span that is safe across the full height of the ink."""
+    if area is None:
+        return 0, width
+    cols = area[y:y + height].all(axis=0)
+    edges = np.flatnonzero(np.diff(cols, prepend=False, append=False))
+    return max(zip(edges[::2], edges[1::2]),
+               key=lambda ab: ab[1] - ab[0] - abs((ab[0] + ab[1]) / 2 - center) * .35,
+               default=(0, 0))
+
+
+def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False):
+    """Fit actual shaped glyphs, including vowel marks and strokes."""
+    from PIL import Image
+    if not text.strip() or min(w, h) < 2:
+        return False
+    if area is None:
+        cx, cy, width = w / 2, h / 2, w
+    else:
+        ys, xs = np.nonzero(area)
+        if not len(xs):
             return False
-        if not (inner[y0, x0] and inner[y0, x1] and inner[y1, x0] and inner[y1, x1]
-                and inner[(y0 + y1) // 2, x0] and inner[(y0 + y1) // 2, x1]):
-            return False
+        cx, cy = xs.mean(), ys.mean()
+        width = int(xs.max() - xs.min() + 1)
+    top_size = min(110, h * 2) if sfx else min(48, max(14, (thickness or 32) * 1.5), h * 2)
+
+    def layout(size):
+        font = get_font(size, b"ExtraBold" if sfx else b"SemiBold")
+        stroke = max(1, size // (8 if sfx else 12))
+        gap = max(1, size // 10)
+        tried = set()
+        lengths = {}
+        for factor in ((1,) if area is None else (1, .84, .68, .52, .38)):
+            lines = tuple(balanced_wrap(draw, text, font, max(1, width * factor - 2 * stroke), lengths))
+            if lines in tried:
+                continue
+            tried.add(lines)
+            boxes = [draw.textbbox((0, 0), line, font=font, stroke_width=stroke) for line in lines]
+            total = sum(b - t for _, t, _, b in boxes) + gap * (len(lines) - 1)
+            if total > h:
+                continue
+            y = min(h - total, max(0, round(cy - total / 2)))
+            pos = []
+            for left, top, right, bottom in boxes:
+                bh, bw = bottom - top, right - left
+                a, b = _slot(area, y, bh, w, cx)
+                if bw > b - a:
+                    break
+                x = min(b - bw, max(a, round(cx - bw / 2)))
+                pos.append((int(ox + x - left), int(oy + y - top)))
+                y += bh + gap
+            else:
+                return font, stroke, lines, pos
+        return None
+
+    best = None
+    lo, hi = 10, int(top_size)
+    while lo <= hi:
+        size = (lo + hi) // 2
+        candidate = layout(size)
+        if candidate:
+            best, lo = candidate, size + 1
+        else:
+            hi = size - 1
+    if best:
+        font, stroke, lines, positions = best
+        for i, (line, pos) in enumerate(zip(lines, positions)):
+            draw.text(pos, line, font=font, fill=_line_fg(fg, i, len(lines)),
+                      stroke_width=stroke, stroke_fill=bg)
+        return True
+
+    # A long unbreakable word can exceed even the minimum font. Scale
+    # the complete shaped block together so no conjunct is split.
+    font = get_font(18, b"ExtraBold" if sfx else b"SemiBold")
+    lines = balanced_wrap(draw, text, font, max(40, width * 1.6))
+    boxes = [draw.textbbox((0, 0), line, font=font, stroke_width=1) for line in lines]
+    tw = max(1, max(r-l for l, t, r, b in boxes))
+    th = sum(b-t+2 for l, t, r, b in boxes)
+    options = []
+    for height in sorted({max(1, int(h * f)) for f in (1, .9, .75, .6, .45, .3, .15)}):
+        y = min(h-height, max(0, round(cy-height/2)))
+        a, b = _slot(area, y, height, w, cx)
+        options.append((min((b-a)/tw, height/th, 1), int(a), int(b), y, height))
+    scale, a, b, y, height = max(options)
+    if scale <= 0:
+        return False
+    tile = Image.new("RGBA", (tw, th))
+    ink = ImageDraw.Draw(tile)
+    row = 0
+    for i, (line, (left, top, right, bottom)) in enumerate(zip(lines, boxes)):
+        ink.text(((tw-right+left)//2-left, row-top), line, font=font,
+                 fill=_line_fg(fg, i, len(lines)), stroke_width=1, stroke_fill=bg)
+        row += bottom-top+2
+    tile = tile.resize((max(1, int(tw*scale)), max(1, int(th*scale))), Image.Resampling.LANCZOS)
+    at = (int(ox + (a+b-tile.width)//2), int(oy + y + (height-tile.height)//2))
+    if draw._image.mode == "RGBA":
+        draw._image.alpha_composite(tile, dest=at)
+    else:
+        draw._image.paste(tile, at, tile)
     return True
 
 
@@ -225,56 +291,7 @@ def draw_in_mask(draw, text, mask, ox, oy, fg, bg, thickness, tbox=None):
             inner = inner & lim
     if inner.sum() < 50:
         inner = mask
-    dist = cv2.distanceTransform(np.pad(inner, 1), cv2.DIST_L2, 5)[1:-1, 1:-1]
-    ys, xs = np.nonzero(inner)
-    # center: bubble ka "sabse andar" wala hissa, par bahut upar/neeche na jaye
-    my, mx = np.unravel_index(dist.argmax(), dist.shape)
-    cx = (mx + xs.mean()) / 2
-    cy = (my + ys.mean()) / 2
-    bw = xs.max() - xs.min()
-    max_size = int(max(12, min(thickness * 1.1 if thickness else 40, 44)))
-
-    def layout(size):
-        font = get_font(size)
-        lh = int(size * 1.3)
-        # alag-alag chaudai try karo: patli bubble mein zyada lines; lines barabar lambai ki
-        for frac in (0.95, 0.8, 0.65, 0.5, 0.4, 0.32):
-            lines = balanced_wrap(draw, text, font, bw * frac)
-            widths = [draw.textlength(l, font=font) for l in lines]
-            if _fits(area, cx, cy, lines, widths, lh):
-                return font, lines, lh
-        return None
-
-    # binary search: sabse bada size jo fit ho. Pehle bubble ke andar ki surakshit jagah (inner) mein;
-    # na ho to poore bubble (mask) mein, taaki chhote bubble mein text bahut chhota na ho
-    best = None
-    for area, floor in ((inner, 12), (mask, 11)):
-        lo, hi = floor, max_size
-        while lo <= hi:
-            mid = (lo + hi) // 2
-            r = layout(mid)
-            if r:
-                best, lo = (mid, r), mid + 1
-            else:
-                hi = mid - 1
-        if best:
-            break
-    if best:
-        size, (font, lines, lh) = best
-        _draw_lines(draw, lines, font, lh, ox + cx, oy + cy, fg, bg, size)
-        return
-    font = get_font(11)
-    lines = balanced_wrap(draw, text, font, bw * 0.9)
-    _draw_lines(draw, lines, font, 14, ox + cx, oy + cy, fg, bg, 11)
-
-
-def _draw_lines(draw, lines, font, lh, cx, cy, fg, bg, size):
-    y = cy - len(lines) * lh / 2
-    stroke = max(1, size // 10)
-    for i, line in enumerate(lines):
-        draw.text((cx, y + lh / 2), line, font=font, fill=_line_fg(fg, i, len(lines)), anchor="mm",
-                  stroke_width=stroke, stroke_fill=bg)
-        y += lh
+    return _typeset(draw, text, inner, ox, oy, ww, hh, fg, bg, thickness)
 
 
 # ---------------- ML detector wale groups (kind = "bubble" / "free") ----------------
@@ -415,8 +432,16 @@ def erase_ml(img, groups):
                     reg = arr[sy0:sy1, sx0:sx1]
                     diff = np.abs(reg.astype(np.int16) - np.array(bg, np.int16)).max(axis=2) > 35
                     sel = diff & shape[sy0 - by0:sy1 - by0, sx0 - bx0:sx1 - bx0].astype(bool)
-                    reg[cv2.dilate(sel.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
-                        & shape[sy0 - by0:sy1 - by0, sx0 - bx0:sx1 - bx0].astype(bool)] = bg
+                    # Outside the OCR box, only clear fragments touching the text.
+                    _, labels = cv2.connectedComponents(sel.astype(np.uint8))
+                    touched = np.unique(labels[max(0, ebox[1]-sy0):ebox[3]-sy0,
+                                                max(0, ebox[0]-sx0):ebox[2]-sx0])
+                    fragments = np.isin(labels, touched[touched != 0]).astype(np.uint8)
+                    clean = cv2.dilate(fragments, np.ones((3, 3), np.uint8))
+                    protected = line_mask(arr, (sx0, sy0, sx1, sy1))
+                    if protected is not None:
+                        clean &= 1 - protected
+                    reg[(clean & shape[sy0 - by0:sy1 - by0, sx0 - bx0:sx1 - bx0]).astype(bool)] = bg
             # Hindi: bubble ki asli shape (mili to), warna andar ka oval
             bub = arr[by0:by1, bx0:bx1]
             em = shape if shape is not None else _ellipse_mask(bx1 - bx0, by1 - by0)
@@ -680,11 +705,13 @@ def _pick_fg(orig, ebox, bg):
 
 
 def render_ml(img, groups, texts, pre=None):
+    if not any(split_style(t or "")[1].replace("\x01", "").strip() for t in texts):
+        return img.copy()
     orig, arr, plans = pre if pre is not None else erase_ml(img, groups)
     arr = arr.copy()
     # jis text ka AI ne "" diya (watermark / noise), uska original wapas
     for (kind, ebox, *_), text in zip(plans, texts):
-        if not (text or "").strip():
+        if not split_style(text or "")[1].replace("\x01", "").strip():
             x0, y0, x1, y1 = ebox
             arr[y0:y1, x0:x1] = orig[y0:y1, x0:x1]
 
@@ -698,9 +725,11 @@ def render_ml(img, groups, texts, pre=None):
         tb = (max(0, tb[0]), max(0, tb[1]), min(W, tb[2]), min(H, tb[3]))
         if tb[2] - tb[0] < 8 or tb[3] - tb[1] < 8:
             tb = ebox
-        if t.replace("\x01", "").strip() and not is_sfx(t):
+        if t.replace("\x01", "").strip():
             try:
                 lay = text_layout(orig, tb)
+                if is_sfx(t):
+                    lay = lay[0], None
             except Exception as e:
                 print("[render] layout fail:", e)
         layouts.append(lay)
@@ -746,7 +775,7 @@ def render_ml(img, groups, texts, pre=None):
         layer = Image.new("RGBA", out.size, (0, 0, 0, 0)) if (sigma or angle) else None
         d = ImageDraw.Draw(layer) if layer is not None else draw
         center = None
-        _style[0] = style
+        token = _style.set(style)
         try:
             if kind == "mask":
                 m = mask
@@ -756,10 +785,14 @@ def render_ml(img, groups, texts, pre=None):
                     if m.sum() < 0.5 * mask.sum():
                         m = mask
                     center = (ox + mw / 2, oy + mh / 2)
-                draw_in_mask(d, text, m, ox, oy, fgc, bg, thick)
+                placed = draw_in_mask(d, text, m, ox, oy, fgc, bg, thick, None if angle else tb)
             else:
                 if sfx:
-                    draw_sfx(d, text, ebox)
+                    b = ebox
+                    if angle:
+                        b = _derotate_box(ebox, angle)
+                        center = ((ebox[0] + ebox[2]) / 2, (ebox[1] + ebox[3]) / 2)
+                    placed = draw_sfx(d, text, b, fg)
                 else:
                     sbg = (255, 255, 255) if luminance(fg) < 128 else (0, 0, 0)
                     b = ebox
@@ -769,9 +802,12 @@ def render_ml(img, groups, texts, pre=None):
                     if name:  # naam ke neeche wala hissa
                         bx0, by0, bx1, by1 = b
                         b = (bx0, int(by0 + (by1 - by0) * min(0.6, name["frac"])), bx1, by1)
-                    draw_in_box(d, text, b, fgc, sbg, thick)
+                    placed = draw_in_box(d, text, b, fgc, sbg, thick)
         finally:
-            _style[0] = "normal"
+            _style.reset(token)
+        if not placed:
+            out.paste(img.crop(ebox), ebox)
+            continue
         if layer is not None:
             from PIL import ImageFilter
             if center is not None:
@@ -779,6 +815,17 @@ def render_ml(img, groups, texts, pre=None):
                 layer = layer.rotate(-angle, resample=Image.BICUBIC, center=center)
             if sigma:
                 layer = layer.filter(ImageFilter.GaussianBlur(sigma))
+            # Rotation and blur can spread ink past the protected boundary.
+            alpha = np.asarray(layer.getchannel("A"))
+            clipped = np.zeros_like(alpha)
+            if kind == "mask":
+                mh, mw = mask.shape
+                region = alpha[oy:oy+mh, ox:ox+mw]
+                clipped[oy:oy+mh, ox:ox+mw] = region * (mask != 0)
+            else:
+                x0, y0, x1, y1 = ebox
+                clipped[y0:y1, x0:x1] = alpha[y0:y1, x0:x1]
+            layer.putalpha(Image.fromarray(clipped))
             out.paste(Image.alpha_composite(out.convert("RGBA"), layer).convert("RGB"))
             draw = ImageDraw.Draw(out)
     return out

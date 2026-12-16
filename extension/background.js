@@ -211,8 +211,35 @@ async function handleTranslate(msg, tab) {
   return postServer({ ...base, image: b64 });
 }
 
+async function libraryRequest(msg, tab) {
+  if (!tab || !(await isOn(tab.id))) throw Error("Keep translation on while saving.");
+  const book = msg.type === "libraryBook";
+  let body;
+  if (book) {
+    const url = new URL(tab.url);
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(url.href));
+    const id = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+    body = { id, site: url.hostname, title: (tab.title || url.pathname).slice(0, 300), pages: msg.pages };
+  } else {
+    let image = msg.image;
+    if (!image && /^https?:/.test(msg.src)) image = await fetchAsPngBase64(msg.src, tab.url);
+    if (!image) throw Error("Page unavailable. Scroll it into view and save again.");
+    body = { image };
+  }
+  const response = await fetch(SERVER + "/library/" + (book ? "books" : "page"), {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body), signal: AbortSignal.timeout(45000)
+  });
+  if (!response.ok) throw Error("Library save failed (" + response.status + "). Check server and disk space.");
+  return response.json();
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const tab = sender.tab;
+  if (msg.type === "libraryPage" || msg.type === "libraryBook") {
+    libraryRequest(msg, tab).then(sendResponse).catch(e => sendResponse({ error: e.message }));
+    return true;
+  }
   if (msg.type === "setTab") {
     // popup se
     chrome.tabs.get(msg.tabId).then((t) => setTabOn(t, msg.on)).then(() => sendResponse({ ok: true }));

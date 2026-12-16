@@ -26,6 +26,13 @@ const $ = (id) => document.getElementById(id);
     $("toggle").classList.toggle("on", on);
   };
   paint();
+  $("save").onclick = async () => {
+    try {
+      const result = await chrome.tabs.sendMessage(tab.id, { type: "saveChapter" });
+      $("saved").textContent = result.message;
+      $("save").disabled = result.busy;
+    } catch { $("saved").textContent = "Refresh the chapter tab, then try again."; }
+  };
   $("lang").value = lang;
   $("fast").checked = fast;
   $("fast").onchange = () => chrome.storage.local.set({ fast: $("fast").checked });
@@ -68,6 +75,10 @@ const $ = (id) => document.getElementById(id);
   async function progress() {
     try {
       const p = await chrome.tabs.sendMessage(tab.id, { type: "progress" });
+      if (p?.library) {
+        $("saved").textContent = p.library.message;
+        $("save").disabled = p.library.busy;
+      }
       if (!p || !p.total) { $("prog").style.display = "none"; return; }
       $("prog").style.display = "block";
       $("progbar").style.width = Math.round(100 * p.done / p.total) + "%";

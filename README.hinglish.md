@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.9.8-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.10.0-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.hinglish.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.hinglish.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -45,6 +45,14 @@ Japanese · Korean · Chinese · English → हिन्दी
 ## Overview
 
 Manga Translator browser mein comic ki image par hi Hindi dialogue likhta hai. Extension pages dhoondhkar Hindi images dikhati hai. Windows app text padhta hai, translation karta hai, original text hataata hai aur Hindi page save karta hai.
+
+### Offline library · v2.10.0
+
+1. Chapter ke saare pages load hone do. Popup mein translation finish hone par **Save chapter** dabao. Save hone tak manga tab khula rakho.
+2. **Offline library** kholo ya PC par [library](http://127.0.0.1:47391/library) use karo. Internet ke bina padhne ke liye local app chalu honi chahiye.
+3. Star se favourite banao. Arrow keys se page badlo. **Continue reading** aakhri padha hua page kholta hai. **Remove** se offline copy aur uski history hat jaati hai.
+
+Sirf tab mein maujood processed images save hoti hain. Purani cache ko chapter mein jodne ke liye chapter dobara kholkar save karo. Uninstall se pehle tray app band karke server/library/ ka backup le lo.
 
 ### v2.9.8 mein kya badla
 

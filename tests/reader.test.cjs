@@ -6,17 +6,17 @@ const test = require("node:test");
 function reader(send, probe = () => ({cached:false})) {
   const timers = new Map(), badges = new Map(), shown = [];
   const timer = (fn, ms) => { timers.set(ms, fn); return ms; };
-  const ctx = {
-    innerWidth: 900, window: {}, document: { addEventListener() {} }, addEventListener() {},
+  const ctx = { location: {href: "https://example.org/chapter"},
+    innerWidth: 900, window: {}, document: { images: [], querySelectorAll() { return this.images; }, addEventListener() {} }, addEventListener() {},
     console: { warn() {} }, queueMicrotask, setTimeout: timer, setInterval: timer,
     clearTimeout: id => timers.delete(id), clearInterval: id => timers.delete(id),
     chrome: { runtime: { onMessage: { addListener() {} },
-      sendMessage: async msg => msg.type === "translate" ? (msg.probe ? probe(msg) : send(msg)) : null } },
+      sendMessage: async msg => msg.type === "translate" ? (msg.probe ? probe(msg) : send(msg)) : msg.type.startsWith("library") ? send(msg) : null } },
     report(img, state) { if (state) badges.set(img, state); else badges.delete(img); }
   };
   const code = fs.readFileSync("extension/content.js", "utf8").replace(/\}\)\(\);\s*$/, `
     on = true; badge = report; canvasBase64 = () => "png"; stack = () => [];
-    prefetchNext = () => {}; window.api = { enqueue, stop, empty };
+    prefetchNext = () => {}; window.api = { enqueue, stop, empty, saveChapter, library, doc:document };
   })();`);
   vm.runInNewContext(code, ctx);
   function image(n) {
@@ -121,4 +121,36 @@ test("timeout releases a spinner and an old reply cannot replace the retry", asy
   await tick();
   assert.ok(img.src.endsWith("retry"));
   assert.equal(r.badges.size, 0);
+});
+
+test("library exports the final images and original blank page in reading order", async () => {
+  const saved = [];
+  const r = reader(msg => {
+    if (msg.type === "libraryPage") { saved.push(msg.image); return {key:String(saved.length)}; }
+    if (msg.type === "libraryBook") {
+      assert.deepEqual([...msg.pages], ["1","2","3"]);
+      return {count:3};
+    }
+    return msg.url.endsWith("/2") ? {no_text:true} : {image:msg.url.slice(-1)};
+  });
+  r.doc.images = [3,1,2].map(r.image);
+  r.doc.images.forEach(r.enqueue);
+  await assert.rejects(r.saveChapter(), /remaining/);
+  await tick();
+  await r.saveChapter();
+  assert.deepEqual(saved, ["1","png","3"]);
+  assert.match(r.library.message, /Saved 3/);
+});
+
+test("failed page uploads cannot publish an incomplete chapter", async () => {
+  let published = false;
+  const r = reader(msg => {
+    if (msg.type === "libraryBook") published = true;
+    return msg.type === "libraryPage" ? {error:"No space"} : {image:"page"};
+  });
+  r.doc.images = [r.image(1)];
+  r.doc.images.forEach(r.enqueue);
+  await tick();
+  await assert.rejects(r.saveChapter(), /No space/);
+  assert.equal(published, false);
 });

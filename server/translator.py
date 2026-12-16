@@ -174,6 +174,30 @@ def _merge_same_bubble(groups, lang):
     return out
 
 
+def _recover_bubbles(bubbles, regions, lines):
+    """Recover missed text only inside detected bubbles with supporting OCR."""
+    found = []
+    for b in sorted(bubbles, key=_area):
+        if any(_center_in(d["box"], b, pad=0) for d in regions + found):
+            continue
+        boxes = []
+        for line in lines:
+            box = line["box"]
+            if not _center_in(box, b, pad=0) or _area(box) > _area(b):
+                continue
+            if _overlap_frac(box, b) < 0.85 or any(
+                    _overlap_frac(box, d["box"]) > 0.5 for d in regions + found):
+                continue
+            text = str(line.get("text") or "")
+            if len(re.findall(r"[^\W\d_]", text)) >= 2 or re.search(r"[ぁ-ヿ一-鿿가-힣]", text):
+                boxes.append(box)
+        if boxes:
+            x0, y0, x1, y1 = zip(*boxes)
+            found.append({"label": "text_bubble", "score": 0.0,
+                          "box": (min(x0), min(y0), max(x1), max(y1))})
+    return found
+
+
 def ml_groups(img, lines, lang, dets=None, allow_ja=True):
     """ML detector se text regions; OCR lines unme baanto. Region ka OCR na mile to AI image se padhega."""
     dets = detector.detect(img) if dets is None else dets
@@ -185,7 +209,7 @@ def ml_groups(img, lines, lang, dets=None, allow_ja=True):
         if any(_overlap_frac(b, k["box"]) > 0.6 for k in keep):
             continue
         keep.append(d)
-    dets = keep
+    dets = keep + _recover_bubbles(bubbles, keep, lines)
     if allow_ja or lang == "ja":  # language user ne chuni / sirf local AI: Japanese OCR se page ki bhasha mat badlo
         lang = _manga_ocr(img, dets, lines, lang)
     groups = []
@@ -564,6 +588,10 @@ async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="
 SEAM_CTX = 500  # padosi page ka kitna hissa saath jode (px, is page ki chaudai par)
 
 
+def _encode_strip(img, top, height):
+    return _b64png(img.crop((0, top, img.width, top + height)))
+
+
 def _b64png(im):
     buf = io.BytesIO()
     im.save(buf, format="PNG", compress_level=1)
@@ -618,7 +646,7 @@ def _region(g):
 async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next_raws=None, backup=False):
     t0 = time.time()
     own_w, own_h = img.size
-    img, L, R, n_prev, n_next = _stitch(img, prev_raws, next_raws)
+    img, L, R, n_prev, n_next = await asyncio.to_thread(_stitch, img, prev_raws, next_raws)
     if own_h < 150 and not (L or R):
         # webtoon ki patli patti akeli aayi (padosi tukde nahi mile): isme poora bubble ho hi nahi sakta,
         # AI se anuvaad karwaya to galat Hindi patti par likh di jaati thi. Waisi hi chhod do.
@@ -633,10 +661,12 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
         dets = await asyncio.to_thread(detector.detect, img)
     own_text = [d for d in dets if d["label"] != "bubble"
                 and L <= (d["box"][1] + d["box"][3]) / 2 < L + own_h]
-    if not own_text:
+    own_bubble = any(d["label"] == "bubble" and L <= (d["box"][1] + d["box"][3]) / 2 < L + own_h
+                     for d in dets)
+    if not own_text and not own_bubble:
         print(f"[translate] {img.size} koi text nahi: chhoda ({time.time() - t0:.1f}s)")
         if L or R:  # padosi ka kata bubble is par chipkana pad sakta hai: asli image lautao
-            return {"image": _b64png(img.crop((0, L, own_w, L + own_h))), "lang": "", "bubbles": 0, "provider": "none"}
+            return {"image": await asyncio.to_thread(_encode_strip, img, L, own_h), "lang": "", "bubbles": 0, "provider": "none"}
         # Only persist a detector-confirmed empty page. Thin incomplete
         # strips and OCR failures must remain eligible for another attempt.
         return {"image": None, "lang": "", "bubbles": 0, "no_text": True}
@@ -693,13 +723,13 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
         groups = [g for g in groups if L <= (_region(g)[1] + _region(g)[3]) / 2 < L + own_h]
     if not groups and (L or R):
         # apna koi bubble nahi, par padosi ka kata bubble is par chipkana pad sakta hai: asli image hi lauta do
-        result = {"image": _b64png(img.crop((0, L, own_w, L + own_h))), "lang": lang, "bubbles": 0, "provider": "none"}
+        result = {"image": await asyncio.to_thread(_encode_strip, img, L, own_h), "lang": lang, "bubbles": 0, "provider": "none"}
     elif not groups:
         result = {"image": None, "lang": lang, "bubbles": 0}
     else:
         # text mitana (LaMa) aur AI translation saath-saath
         erase_task = asyncio.create_task(asyncio.to_thread(erase_ml, img, groups))
-        ai = await asyncio.to_thread(llm.translate_with_llm, img, groups, lang, page_url, fast)
+        ai = await llm.translate_with_llm(img, groups, lang, page_url, fast)
         pre = await erase_task
         bcfg = llm.load_config().get("backup", {})
         if ai:
@@ -727,26 +757,8 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
                 print(f"[translate] koi translator nahi chala ({e}): page original")
                 provider = "skip"
                 hindi = [""] * len(groups)
-        out = await asyncio.to_thread(render_ml, img, groups, hindi, pre)
-        save_debug(img, out)
-        spill = []
-        if L or R:
-            # jo bubble padosi page tak jaata hai: uska woh hissa padosi par chipkane ke liye
-            P = 10
-            up = [_region(g) for g in groups if _region(g)[1] < L]
-            if up:
-                spill.append({"dir": "prev", "patch": _b64png(out.crop((0, 0, own_w, L))),
-                              "rects": [[max(0, b[0] - P), max(0, b[1] - P), min(own_w, b[2] + P), L] for b in up]})
-            dn = [_region(g) for g in groups if _region(g)[3] > L + own_h]
-            if dn:
-                y0 = L + own_h
-                spill.append({"dir": "next", "patch": _b64png(out.crop((0, y0, own_w, y0 + R))),
-                              "rects": [[max(0, b[0] - P), 0, min(own_w, b[2] + P), min(R, b[3] - y0 + P)] for b in dn]})
-            out = out.crop((0, L, own_w, L + own_h))
-        result = {"image": _b64png(out), "lang": lang, "bubbles": len(groups), "provider": provider}
-        if spill:
-            result["spill"] = spill
-            result["ctx"] = [n_prev, n_next]
+        result = await asyncio.to_thread(
+            _render_page, img, groups, hindi, pre, lang, provider, own_w, own_h, L, R, n_prev, n_next)
         for g, h in zip(groups, hindi):
             print(f"    {g['text']}  ->  {h}")
 
@@ -754,4 +766,28 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
           f"{time.time() - t0:.1f}s (ocr {t_ocr:.1f}s)")
     if result.get("image") and result.get("bubbles"):
         llm.usage_bump("pages")
+    return result
+
+
+def _render_page(img, groups, hindi, pre, lang, provider, own_w, own_h, L, R, n_prev, n_next):
+    out = render_ml(img, groups, hindi, pre)
+    save_debug(img, out)
+    spill = []
+    if L or R:
+        # jo bubble padosi page tak jaata hai: uska woh hissa padosi par chipkane ke liye
+        P = 10
+        up = [_region(g) for g in groups if _region(g)[1] < L]
+        if up:
+            spill.append({"dir": "prev", "patch": _b64png(out.crop((0, 0, own_w, L))),
+                          "rects": [[max(0, b[0] - P), max(0, b[1] - P), min(own_w, b[2] + P), L] for b in up]})
+        dn = [_region(g) for g in groups if _region(g)[3] > L + own_h]
+        if dn:
+            y0 = L + own_h
+            spill.append({"dir": "next", "patch": _b64png(out.crop((0, y0, own_w, y0 + R))),
+                          "rects": [[max(0, b[0] - P), 0, min(own_w, b[2] + P), min(R, b[3] - y0 + P)] for b in dn]})
+        out = out.crop((0, L, own_w, L + own_h))
+    result = {"image": _b64png(out), "lang": lang, "bubbles": len(groups), "provider": provider}
+    if spill:
+        result["spill"] = spill
+        result["ctx"] = [n_prev, n_next]
     return result

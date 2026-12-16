@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.9.8-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.10.0-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -45,6 +45,14 @@ Japanese · Korean · Chinese · English → हिन्दी
 ## Overview
 
 Manga Translator replaces dialogue inside comic images with Hindi while you read. The extension finds pages and displays results. A Windows app handles OCR, translation, text removal, typesetting and saved pages.
+
+### Offline library · v2.10.0
+
+1. Load the entire chapter. Once translation finishes, click **Save chapter** in the popup. Keep the chapter tab open until saving completes.
+2. Open **Offline library** or the [local reader](http://127.0.0.1:47391/library). Keep the Windows app running. Reading a saved chapter needs no internet connection.
+3. Star favourites, navigate with the arrow keys and use **Continue reading** to reopen the last page. **Remove** deletes the offline copy and its reading history.
+
+Only processed images present in the tab are saved. Readers that unload pages may produce incomplete saves. To include previously cached chapters, reopen and save them. Before uninstalling, quit the tray app and back up server/library/.
 
 ### What's new in v2.9.8
 

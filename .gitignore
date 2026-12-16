@@ -9,6 +9,7 @@ __pycache__/
 *.pyc
 server/models/
 server/cache/
+server/library/
 *.log
 installer/Output/
 python/

@@ -43,7 +43,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         tr._translate_page = self.pipeline
         with patch.object(tr.detector, "detect", return_value=[]) as detect, \
                 patch.object(tr, "_detect_lang", side_effect=AssertionError("unexpected OCR")), \
-                patch.object(tr.llm, "translate_with_llm", side_effect=AssertionError("unexpected AI")):
+                patch.object(tr.llm, "translate_with_llm", new=AsyncMock(side_effect=AssertionError("unexpected AI"))):
             result = await tr.translate_page(png(1), url="blank")
             self.assertTrue(result["no_text"])
             tr._cache.clear()
@@ -71,6 +71,32 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         await tr.translate_page(png(1), next_raws=[png(1)])
         await tr.translate_page(png(1, "black"))
         self.assertEqual(tr._translate_page.await_count, 5)
+
+    def test_recover_ocr_inside_unmatched_bubble(self):
+        boxes = [(0, 0, 150, 150), (160, 0, 300, 150)]
+        dets = [{"box": b, "label": "bubble", "score": .9} for b in boxes]
+        lines = [{"box": (20, 20, 80, 40), "text": "Please"},
+                 {"box": (20, 45, 90, 65), "text": "wait!"},
+                 {"box": (190, 30, 240, 55), "text": "Stop"},
+                 {"box": (320, 35, 380, 65), "text": "Logo"}]
+        dets.append({"label": "text_bubble", "box": lines[2]["box"], "score": .95})
+        with patch.object(tr, "_panels", return_value=[]), patch.object(tr, "CJK_LANGS", {"ja"}):
+            groups, _ = tr.ml_groups(Image.new("RGB", (400, 500)), lines, "en", dets, False)
+        self.assertEqual([g["text"] for g in groups], ["Please wait!", "Stop"])
+        self.assertEqual(groups[0]["bbox"], boxes[0])
+        self.assertFalse(tr._recover_bubbles(boxes, [], [{"box": lines[0]["box"], "text": "..."}]))
+        self.assertTrue(tr._recover_bubbles(boxes, [], [{"box": lines[0]["box"], "text": "何"}]))
+
+    async def test_bubble_without_text_box_reaches_ocr(self):
+        tr._translate_page = self.pipeline
+        bubble = {"box": (0, 0, 150, 150), "label": "bubble", "score": .95}
+        with patch.object(tr.detector, "detect", return_value=[bubble]), \
+                patch.object(tr, "_ocr", return_value=[]) as ocr, \
+                patch.object(tr, "CJK_LANGS", {"ja"}), patch.object(tr, "_panels", return_value=[]), \
+                patch.object(tr.llm, "translate_with_llm", new=AsyncMock(side_effect=AssertionError("unexpected AI"))):
+            result = await tr.translate_page(png(1), lang_choice="en")
+        ocr.assert_awaited_once()
+        self.assertEqual(result["bubbles"], 0)
 
     async def test_parallel(self):
         await asyncio.gather(*(tr.translate_page(png(i), url=str(i)) for i in range(6)))

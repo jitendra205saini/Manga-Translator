@@ -1,6 +1,8 @@
 # AI translator (Gemini / Groq): casual Hindi, speaker ke gender ke hisaab se.
 # Har page = 1 request. Limit khatam ho to agla provider, sab fail to NLLB.
+import asyncio
 import base64
+from concurrent.futures import Future
 import casual
 import io
 import json
@@ -10,6 +12,18 @@ import threading
 import time
 
 import requests
+
+# A batch worker handles successive requests. Reuse its TLS connections,
+# keeping credentials on each request and cookies out of later requests.
+_http = threading.local()
+
+
+def _post(url, **kwargs):
+    if not hasattr(_http, "session"):
+        _http.session = requests.Session()
+    session = _http.session
+    session.cookies.clear()
+    return session.post(url, **kwargs)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(HERE, "config.json")
@@ -86,12 +100,31 @@ except Exception:
 
 
 def series_key(page_url):
-    # site + pehle 2 path parts (aam taur par series ka naam), chapter number hatao
+    # Numeric IDs and titles like "86" identify series too.
+    from urllib.parse import urlsplit, parse_qs
     m = re.match(r"https?://([^/]+)(/[^?#]*)?", page_url or "")
     if not m:
         return "unknown"
-    parts = [p for p in (m.group(2) or "").split("/") if p and not re.search(r"\d", p)]
-    return m.group(1) + "/" + "/".join(parts[:2])
+    parts = []
+    for part in (m.group(2) or "").split("/"):
+        if not part:
+            continue
+        title = re.sub(r"(?i)(?:^|[-_])(?:ch(?:ap(?:ter)?)?|ep(?:isode)?|vol(?:ume)?)[-_.]?\d.*$", "", part)
+        if not title or (parts and re.fullmatch(r"(?i)chapter|episode|chap|ch", title)):
+            break
+        if parts and re.fullmatch(r"\d+(?:\.\d+)?", title) and parts[0].lower() not in {
+            "manga", "read", "series", "comic", "comics", "title", "webtoon", "manhwa"
+        }:
+            break
+        parts.append(title)
+        if len(parts) == 2:
+            break
+    query = parse_qs(urlsplit(page_url).query)
+    for field in ("title_no", "series_id", "manga_id", "comic_id"):
+        if query.get(field):
+            parts.append(field + "=" + query[field][0][:100])
+            break
+    return m.group(1) + "/" + "/".join(parts)
 
 
 def get_memory(key):
@@ -112,7 +145,8 @@ def set_summary(key, text):
 
 
 def _norm_name(n):
-    return re.sub(r"[\s\-_.]+", " ", str(n or "")).strip().lower()
+    n = re.sub(r"(?i)-(san|kun|chan|sama|senpai)$", "", str(n or "").strip())
+    return re.sub(r"[\s\-_.]+", " ", n).strip().lower()
 
 
 def update_memory(key, characters, recent_pairs):
@@ -122,15 +156,15 @@ def update_memory(key, characters, recent_pairs):
         m = _memory.setdefault(key, {"characters": {}, "recent": []})
         names = m.setdefault("names", {})
         alias = m.setdefault("alias", {})
-        for name, v in (characters or {}).items():
+        for name, v in (characters if isinstance(characters, dict) else {}).items():
             if not name:
                 continue
             g, hi = (v.get("g") or v.get("gender"), v.get("hi")) if isinstance(v, dict) else (v, None)
             ck = next((k for k in m["characters"] if _norm_name(k) == _norm_name(name)), name)
             if g in ("m", "f"):
-                m["characters"][ck] = g
+                m["characters"].setdefault(ck, g)
             hi = clean_hi(hi or "").strip(" .,!?-") if hi else ""
-            if not hi or re.search(r"[A-Za-z]", hi) or len(hi) > 30:
+            if not re.search(r"[ऄ-ह]", hi) or re.search(r"[A-Za-z]", hi) or len(hi) > 30:
                 continue
             # same character ka naam thoda alag likha ho (Mitsuharu / mitsuharu-san): purani entry
             nk = next((k for k in names if _norm_name(k) == _norm_name(name)), None)
@@ -140,7 +174,8 @@ def update_memory(key, characters, recent_pairs):
                 alias[hi] = names[nk]
         m["characters"] = dict(list(m["characters"].items())[-40:])
         m["names"] = dict(list(names.items())[-40:])
-        m["alias"] = dict(list(alias.items())[-80:])
+        canonical = set(m["names"].values())
+        m["alias"] = {a: b for a, b in list(alias.items())[-80:] if a not in canonical and b in canonical}
         m["recent"] = (m["recent"] + recent_pairs)[-8:]
         try:
             with open(MEMORY_PATH, "w", encoding="utf-8") as f:
@@ -150,17 +185,24 @@ def update_memory(key, characters, recent_pairs):
 
 
 def fix_names(text, key):
-    """AI ne kisi naam ki doosri spelling likhi ho to series ki pakki spelling se badlo."""
+    """Apply aliases once and protect whole names from casual vocabulary swaps."""
     if not text:
         return text
     with _mem_lock:
-        alias = dict(_memory.get(key, {}).get("alias", {}))
-    for bad in sorted(alias, key=len, reverse=True):
-        good = alias[bad]
-        if not bad or bad in good or bad not in text:
-            continue  # "मित्सु" jaisa tukda pakke naam ka hissa ho to mat chhuo
-        text = re.sub(r"(?<![\u0900-\u097F])" + re.escape(bad), good, text)  # "-\u0938\u093E\u0928", "\u091C\u0940" peeche chal sakta hai
-    return text
+        record = _memory.get(key, {})
+        replacements = dict(record.get("alias", {}))
+        replacements.update({n: n for n in record.get("names", {}).values()})
+    matches = [n for n in replacements if n and n in text]
+    if not matches:
+        return casual.casual(text)
+    pattern = r"(?<![ऀ-ॣ०-ॿ])(" + "|".join(map(re.escape, sorted(matches, key=len, reverse=True))) + r")(?=(?:जी)?(?![ऀ-ॣ०-ॿ]))"
+    protected = []
+    def hold(match):
+        protected.append(replacements[match.group()])
+        return chr(0xF0000 + len(protected) - 1)
+    result = casual.casual(re.sub(pattern, hold, text))
+    return "".join(protected[ord(c) - 0xF0000] if 0 <= ord(c) - 0xF0000 < len(protected)
+                   else c for c in result)
 
 
 def _ocr_junk(t):
@@ -207,8 +249,7 @@ def build_prompt(pages, lang, memory, with_image):
             "Return \"\" ONLY if the red box has no readable words at all; a single quoted word like \"PLAIN\"...? is dialogue and must be translated. "
             "Also look at who is speaking each bubble (bubble tail, character face, clothes) to decide the speaker's gender."
             if with_image else
-            "No image is given; infer the speaker's gender from speech style "
-            "(e.g. Japanese あたし/わ/のよ/かしら = female, 俺/僕/ぜ/だぞ = male), names and context.")
+            "Use the dialogue and known speakers for context. Mark uncertain speakers as unknown.")
 
     return f"""You translate {LANG_NAMES.get(lang, lang)} manga/manhwa/comic dialogue into natural, casual spoken Hindi.
 
@@ -219,7 +260,7 @@ Text bubbles (OCR output, may contain small OCR mistakes; box = [x0,y0,x1,y1] on
 
 Story so far: {memory.get("summary") or "unknown (start of reading)"}
 Known characters in this series: {chars}
-Previous lines (for context):
+Recent dialogue from this series (may be from another scene, context only):
 {recent}
 
 Rules:
@@ -243,17 +284,23 @@ Rules:
   "Don't get the wrong idea!" -> "ज़्यादा मत सोच!"   "As expected of you." -> "तुझसे यही उम्मीद थी।"
 - Verb and adjective gender MUST match the speaker: female speaker -> "मैं जा रही हूँ", "मैं थक गई"; male -> "मैं जा रहा हूँ", "मैं थक गया".
   Also match the gender of the person being addressed when Hindi needs it ("तू आ गई?" to a girl).
-- Choose तू / तुम / आप by relationship (friends/rivals: तू or तुम, elders/strangers/boss: आप).
+- Keep each speaker's level of respect consistent with the listener. Use तुम when unsure,
+  तू for established intimacy or contempt, आप for respect. Match the verb: रुक, रुको, रुकिए.
+  If speaker gender is unclear, use gender "u" and natural neutral phrasing like "मुझे जाना है".
+  Never invent a speaker name. Reuse the exact known speaker name when identified.
 - Keep names as they are, written in Devanagari. Keep honorifics like -san/-kun/-chan only if natural, otherwise drop them.
 - Known characters above show "Name = देवनागरी": ALWAYS write that name with EXACTLY that Devanagari spelling,
   on every page, never a different spelling. For a new name, choose one simple spelling and report it in "characters".
 - Write numbers with normal digits 0-9 (not १२३).
 - Each id is a separate bubble: translate exactly that bubble's text. Never move words or half-sentences between bubbles.
-- Keep it short so it fits in the bubble. Keep the emotion, jokes and tone (angry, shy, sarcastic).
+- Read the whole exchange first. Keep each line short. Preserve hesitation, restraint, irony and urgency.
+  "Great." after a failure can be "वाह, कमाल हो गया।" but sincere praise can be "बहुत बढ़िया!"
+  A frightened whisper "Don't go..." can be "मत जाओ..." and an urgent warning "Don't go!" is "मत जाना!"
+  Avoid adding slang, insults, jokes or exclamation marks that change the speaker's intent.
 - Never use English/Latin letters in "hi" (write English words in Devanagari: "ओके", "थैंक्स").
 - Website names, watermarks, scan-group credits, page numbers: return "" for them.
   But short exclamations, interjections and SFX inside the story (YIKES, ALSO!, UM..., OH.) MUST be translated, never "".
-- For shouting, do not repeat matras or letters; use "!!!" instead (e.g. "कल है!!!").
+- For shouting use the shout style and preserve emphasis without repeating matras.
 - Fix obvious OCR mistakes using context. If a bubble/box has no real text (just art, noise, watermark), return "" for it.
 - Sound effects (SFX): give a short Hindi sound word (onomatopoeia), 1-2 words, like "धड़ाम!", "फड़फड़!", "थप!",
   "धक-धक", "सर्र!", "खट!" - never a verb or description ("फड़फड़ाना", "चलना" are wrong). Return "" if meaningless.
@@ -274,7 +321,7 @@ Include every id exactly once."""
 def mark_bubbles(img, groups, start=1):
     """AI ke liye har bubble par laal box + id number (kaunsa text kis bubble ka, ye pakka ho)."""
     from PIL import ImageDraw, ImageFont
-    im = img.convert("RGB").copy()
+    im = img.convert("RGB")
     d = ImageDraw.Draw(im)
     size = max(18, img.size[0] // 30)
     try:
@@ -387,11 +434,11 @@ def clean_hi(text):
     return text if re.search(r"[ऀ-ॿA-Za-z]", text) else ""
 
 
-def _jpeg_b64(img, max_side):
-    im = img.copy()
+def _jpeg_b64(im, max_side):
+    # mark_bubbles returns an owned RGB copy. Resize that copy in place.
     im.thumbnail((max_side, max_side))
     buf = io.BytesIO()
-    im.convert("RGB").save(buf, format="JPEG", quality=80)
+    im.save(buf, format="JPEG", quality=80, optimize=True)
     return base64.b64encode(buf.getvalue()).decode()
 
 
@@ -564,7 +611,7 @@ def _gemini_one(cfg, key, nkeys, prompt, img_b64, deadline=None):
                 raise RuntimeError(f"gemini: {GEMINI_BUDGET}s mein jawab nahi ({last or 'timeout'})")
             _pace("gemini", cfg.get("gemini_rpm", 14) * nkeys)
             try:
-                r = requests.post(
+                r = _post(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                     headers={"x-goog-api-key": key, "Content-Type": "application/json"},
                     json={"contents": [{"role": "user", "parts": parts}],
@@ -645,7 +692,7 @@ def call_groq(cfg, prompt, img_b64, prompt_txt=None):
         else:
             content = prompt_txt or prompt
         _pace("groq", cfg.get("groq_rpm", 25))
-        r = requests.post(
+        r = _post(
             "https://api.groq.com/openai/v1/chat/completions",
             headers={"Authorization": "Bearer " + c["api_key"]},
             json={"model": model, "temperature": 0.5,
@@ -764,6 +811,7 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
         order.insert(i, "local")
     if fast:  # Fast mode: Gemini ke Flash-Lite models pehle (~2 guna tez), bade Flash baad mein
         cfg = dict(cfg, _fast=True)
+    marked = None
     for name in order:
         if name not in PROVIDERS:
             continue
@@ -771,15 +819,18 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
         if (name != "local" and not pc.get("api_key")) or resting(name, cfg) > 0:
             continue
         with_image = name == "gemini" or bool(pc.get("vision") or pc.get("vision_models"))
-        page_list = [(im.size, gs) for im, gs in pages]
-        prompt = build_prompt(page_list, lang, memory, with_image)
-        prompt_txt = build_prompt(page_list, lang, memory, False) if with_image else None
+        if name != "local":
+            page_list = [(im.size, gs) for im, gs in pages]
+            prompt = build_prompt(page_list, lang, memory, with_image)
+            prompt_txt = build_prompt(page_list, lang, memory, False) if name == "groq" and with_image else None
         imgs = None
-        if with_image:
-            imgs, start = [], 1
-            for im, gs in pages:
-                imgs.append(_jpeg_b64(mark_bubbles(im, gs, start), cfg["image_max_side"]))
-                start += len(gs)
+        if with_image and name != "local":
+            if marked is None:
+                marked, start = [], 1
+                for im, gs in pages:
+                    marked.append(_jpeg_b64(mark_bubbles(im, gs, start), cfg["image_max_side"]))
+                    start += len(gs)
+            imgs = marked
         try:
             t = time.time()
             raw = (call_local(cfg, all_groups) if name == "local"
@@ -794,26 +845,29 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
                 by_id = {int(l["id"]): l for l in data.get("lines", []) if "id" in l}
             hindi = [clean_hi(by_id.get(i, {}).get("hi", "")) for i in range(1, total + 1)]
             update_memory(key, data.get("characters"), [])
-            hindi = [casual.casual(fix_names(h, key)) for h in hindi]  # kitabi shabd -> bolchaal
+            hindi = [h if by_id.get(i, {}).get("sfx") is True else fix_names(h, key)
+                     for i, h in enumerate(hindi, 1)]
             # SFX ka nishaan: render isse bada comic style mein likhta hai
             hindi = [SFX_MARK + h if h and by_id.get(i, {}).get("sfx") is True else h
                      for i, h in zip(range(1, total + 1), hindi)]
             # style (chillana, sochna, narration...) ka nishaan: render usi hisaab se font chunta hai
             hindi = [style_mark(by_id.get(i, {}).get("style")) + h if h else h
                      for i, h in zip(range(1, total + 1), hindi)]
-            if data.get("summary"):
+            if not _retry and data.get("summary"):
                 set_summary(key, data["summary"])
             if not any(hindi) and not by_id:
                 raise RuntimeError("koi translation nahi aayi")
             # AI ne bubbles pehchane par sab "" diye (watermark / bina text ka page): page waisa hi rahe, fail nahi
             _strikes[name] = 0
             usage_bump(name)
-            pairs = [[g["text"], strip_marks(h)] for g, h in zip(all_groups, hindi) if h and g["text"]][-8:]
-            update_memory(key, None, pairs)
             genders = "".join(str(by_id.get(i, {}).get("gender", "u"))[:1] for i in range(1, total + 1))
             print(f"[{name}] {len(pages)} page(s), {total} bubbles, gender={genders}, {time.time() - t:.1f}s")
             if not _retry and name != "local":  # local: dobara poochhna = do guna der
-                hindi = _reask_missing(pages, all_groups, hindi, lang, page_url, fast)
+                omitted = {i for i, g in enumerate(all_groups)
+                           if i + 1 not in by_id and g.get("kind") == "bubble" and imgs}
+                hindi = _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted)
+            if not _retry:
+                update_memory(key, None, _dialogue_history(all_groups, hindi, by_id))
             out, k = [], 0
             for _, gs in pages:
                 out.append(hindi[k:k + len(gs)])
@@ -843,14 +897,37 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
     return None
 
 
+def _dialogue_history(groups, hindi, by_id):
+    """Keep final spoken lines after retries, with speaker and delivery when known."""
+    pairs = []
+    for i, (group, line) in enumerate(zip(groups, hindi), 1):
+        info = by_id.get(i, {})
+        source = str(group.get("text") or "").strip()
+        spoken = strip_marks(line).strip()
+        if not source or not spoken or info.get("sfx") or SFX_MARK in line or _bad_script(line) or _still_english(line):
+            continue
+        speaker = " ".join(str(info.get("speaker") or "").split())[:40]
+        if speaker.lower() in ("unknown", "none", "name or empty", "unnamed"):
+            speaker = ""
+        style = info.get("style")
+        tags = [speaker] if speaker else []
+        if style in STYLES and style != "normal":
+            tags.append(style)
+        prefix = "[" + ", ".join(tags) + "] " if tags else ""
+        pairs.append([prefix + source[:200], spoken[:200]])
+    return pairs[-8:]
+
+
 def _has_words(text):
     return len(re.findall(r"[^\W\d_]", str(text or ""))) >= 2
 
 
-def _reask_missing(pages, all_groups, hindi, lang, page_url, fast):
+def _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted=()):
     """Jin bubbles mein asli shabd the par jawab khaali / "..." aaya, sirf unhe ek baar dobara puchho."""
     miss = [i for i, (g, h) in enumerate(zip(all_groups, hindi))
-            if (_has_words(g.get("text")) and (not h or _still_english(h))) or _bad_script(h)]
+            if i in omitted or _bad_script(h) or
+            (_has_words(g.get("text")) and
+             (not any(c.isalnum() for c in strip_marks(h)) or _still_english(h)))]
     if not miss:
         return hindi
     sub, idx, k = [], [], 0
@@ -871,7 +948,7 @@ def _reask_missing(pages, all_groups, hindi, lang, page_url, fast):
     flat = [h for part in res[0] for h in part]
     hindi = list(hindi)
     for i, h in zip(idx, flat):
-        if h and not _bad_script(h) and not _still_english(h):
+        if h and any(c.isalnum() for c in strip_marks(h)) and not _bad_script(h) and not _still_english(h):
             hindi[i] = h
     # dobara bhi galat lipi aayi to Urdu akshar Devanagari mein badlo (font mein Urdu nahi, dabbe dikhte)
     return [_fix_script(h) if _bad_script(h) else h for h in hindi]
@@ -912,15 +989,27 @@ from concurrent.futures import ThreadPoolExecutor as _TPE  # noqa: E402
 _pool = _TPE(max_workers=5)
 
 
+def _batch_wait(cfg):
+    wait = max(0.0, float(cfg.get("batch_wait", 0.6)))
+    # Local inference has no request quota. Drain ready work without a
+    # cloud batching delay when neither remote provider can be selected.
+    if PREFS.get("local") and not any(
+        p in cfg["providers"] and PREFS.get(p, True) and cfg.get(p, {}).get("api_key")
+        for p in ("gemini", "groq")
+    ):
+        return min(wait, 0.025)
+    return wait
+
+
 def _batch_worker():
     while True:
         first = _jobs.get()
         batch = [first]
         cfg = load_config()
         max_pages = max(1, int(cfg.get("batch_pages", 6)))
-        deadline = time.time() + float(cfg.get("batch_wait", 0.6))
+        deadline = time.monotonic() + _batch_wait(cfg)
         while len(batch) < max_pages:
-            left = deadline - time.time()
+            left = deadline - time.monotonic()
             if left <= 0:
                 break
             try:
@@ -941,6 +1030,9 @@ def _batch_worker():
 
 
 def _run_batch(batch):
+    batch = [j for j in batch if j["done"].set_running_or_notify_cancel()]
+    if not batch:
+        return
     first = batch[0]
     try:
         res = translate_pages([(j["img"], j["groups"]) for j in batch], first["lang"], first["url"], first["fast"])
@@ -948,11 +1040,11 @@ def _run_batch(batch):
         print("[batch] fail:", e)
         res = None
     for n, j in enumerate(batch):
-        j["result"] = (res[0][n], res[1]) if res else None
-        j["done"].set()
+        result = (res[0][n], res[1]) if res and n < len(res[0]) else None
+        j["done"].set_result(result)
 
 
-def translate_with_llm(img, groups, lang, page_url="", fast=False):
+async def translate_with_llm(img, groups, lang, page_url="", fast=False):
     """Return (hindi_list, provider_name) ya None. Aas-paas ke pages apne aap ek request mein jaate hain."""
     global _worker
     with _worker_lock:
@@ -960,7 +1052,10 @@ def translate_with_llm(img, groups, lang, page_url="", fast=False):
             _worker = threading.Thread(target=_batch_worker, daemon=True)
             _worker.start()
     job = {"img": img, "groups": groups, "lang": lang, "url": page_url, "fast": bool(fast),
-           "done": threading.Event()}
+           "done": Future()}
     _jobs.put(job)
-    job["done"].wait(timeout=240)
-    return job.get("result")
+    # Leave the default executor free for OCR, disk cache and rendering.
+    try:
+        return await asyncio.wait_for(asyncio.wrap_future(job["done"]), timeout=240)
+    except asyncio.TimeoutError:
+        return None

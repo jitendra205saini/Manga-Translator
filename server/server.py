@@ -18,6 +18,7 @@ import detector
 import llm
 import mangaocr
 import translator
+import library
 
 
 @asynccontextmanager
@@ -54,6 +55,7 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
+app.include_router(library.router)
 # sirf apna browser extension aur apna /setup page: koi website tumhara AI quota use na kar sake
 ALLOWED_ORIGIN = r"^(moz-extension|chrome-extension)://[^/]+$|^http://(127\.0\.0\.1|localhost):47391$"
 app.add_middleware(CORSMiddleware, allow_origin_regex=ALLOWED_ORIGIN, allow_methods=["*"], allow_headers=["*"])
@@ -62,6 +64,19 @@ app.add_middleware(CORSMiddleware, allow_origin_regex=ALLOWED_ORIGIN, allow_meth
 @app.middleware("http")
 async def block_websites(request, call_next):
     origin = request.headers.get("origin")
+    if request.url.path.startswith("/library"):
+        foreign = request.headers.get("sec-fetch-site") == "cross-site"
+        navigation = request.headers.get("sec-fetch-mode") == "navigate"
+        if (request.url.hostname not in {"127.0.0.1", "localhost"}
+                or (origin and not re.fullmatch(ALLOWED_ORIGIN, origin))
+                or (foreign and not origin and not navigation)):
+            return JSONResponse({"error": "Local library only"}, status_code=403)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+        return response
     if request.method == "POST" and origin and not re.match(ALLOWED_ORIGIN, origin):
         return JSONResponse({"error": "only the Manga Translator extension can use this server"}, status_code=403)
     return await call_next(request)

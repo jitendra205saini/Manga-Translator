@@ -1,0 +1,87 @@
+"""Exercise the Hindi renderer without network calls or model downloads."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import sys
+import threading
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+import render as r
+import numpy as np
+from PIL import Image, ImageDraw
+
+
+class Rendering(unittest.TestCase):
+    def test_mask_hole_and_edges(self):
+        for w, h, text in [(220, 135, "तुम यहाँ क्या कर रहे हो?!"),
+                           (85, 110, "ज़िम्मेदारियाँ"),
+                           (115, 75, "मुझे तुम्हारी बहुत फ़िक्र हो रही थी…")]:
+            mask = r._ellipse_mask(w, h)
+            mask[10:25, w//2:w//2+10] = 0
+            im = Image.new("RGB", (w, h), "white")
+            self.assertTrue(r.draw_in_mask(ImageDraw.Draw(im), text, mask, 0, 0,
+                                           (0, 0, 0), (255, 255, 255), 30))
+            ink = np.any(np.asarray(im) != 255, axis=2)
+            self.assertTrue(ink.any())
+            self.assertFalse(ink[mask == 0].any())
+
+    def test_small_box_and_sfx(self):
+        for sfx, text in [(True, "धड़ाम!"), (False, "अविश्वसनीय! इतनी जल्दी कैसे?")]:
+            im = Image.new("RGBA", (140, 80))
+            draw = ImageDraw.Draw(im)
+            box = (10, 10, 95, 40)
+            red = (200, 20, 20)
+            if sfx:
+                self.assertTrue(r.draw_sfx(draw, text, box, red))
+                self.assertTrue(np.any(np.all(np.asarray(im)[:, :, :3] == red, axis=2)))
+            else:
+                self.assertTrue(r.draw_in_box(draw, text, box, red, (255, 255, 255), 30))
+            x, y, x1, y1 = im.getbbox()
+            self.assertTrue(x >= 10 and y >= 10 and x1 <= 95 and y1 <= 40)
+
+    def test_parallel_styles(self):
+        barrier = threading.Barrier(2)
+        def check(style):
+            token = r._style.set(style)
+            try:
+                barrier.wait(timeout=5)
+                return Path(r.get_font(20).path).name
+            finally:
+                r._style.reset(token)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fonts = list(pool.map(check, ["thought", "narration"]))
+        self.assertEqual(fonts, ["Kalam-Regular.ttf", "Hind-Medium.ttf"])
+
+    def test_blank_translation_preserves_page(self):
+        im = Image.new("RGB", (100, 100), "red")
+        self.assertEqual(r.render_ml(im, [{}], [""]).tobytes(), im.tobytes())
+
+    def test_tilted_sfx_preserves_outside_pixels(self):
+        im = Image.new("RGB", (210, 130), "white")
+        box = (30, 25, 180, 105)
+        plans = [("box", box, None, 0, 0, (255, 255, 255), 28)]
+        pre = np.array(im), np.array(im), plans
+        with patch.object(r, "text_layout", return_value=(15, None)), \
+                patch.object(r, "text_blur", return_value=1.0):
+            result = r.render_ml(im, [{"box": box}], ["\x01धड़ाम!"], pre)
+        ink = np.any(np.array(result) != 255, axis=2)
+        self.assertTrue(ink.any())
+        ink[25:105, 30:180] = False
+        self.assertFalse(ink.any())
+
+    def test_unrelated_mark_survives_cleanup(self):
+        im = Image.new("RGB", (250, 180), "white")
+        d = ImageDraw.Draw(im)
+        d.ellipse((10, 10, 240, 170), outline="black", width=3)
+        d.ellipse((65, 86, 69, 90), fill="black")
+        d.text((90, 70), "HELLO", fill="black", font=r.get_font(20))
+        group = {"box": (90, 70, 160, 110), "bbox": (10, 10, 241, 171),
+                 "kind": "bubble", "thickness": 25}
+        _, arr, _ = r.erase_ml(im, [group])
+        self.assertEqual(tuple(arr[88, 67]), (0, 0, 0))
+
+    def test_punctuation(self):
+        im = Image.new("RGB", (120, 80))
+        lines = r.balanced_wrap(ImageDraw.Draw(im), "रुको ! अभी नहीं ।", r.get_font(18), 58)
+        self.assertEqual(" ".join(lines), "रुको! अभी नहीं।")

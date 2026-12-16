@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Offline library · Manga Translator</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#131519;color:#f7f3eb;font:16px/1.5 system-ui,sans-serif}
+main{max-width:1120px;margin:auto;padding:36px 5vw}header,nav,.tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header img{width:35px}header{font-size:14px;font-weight:650}h1{font-size:clamp(32px,5vw,52px);letter-spacing:-.05em;margin:30px 0 12px}
+small,p{color:#bbbdc7}button,input{font:inherit;color:inherit;background:#262930;border:1px solid #3a3d46;border-radius:9px;padding:9px 14px}
+button{cursor:pointer}button:hover{border-color:#ffb06a}button:disabled{opacity:.45;cursor:default}
+.active,#resume{background:#ffac61;color:#231915;border-color:transparent;font-weight:650}
+input{margin-left:auto;max-width:100%}nav{margin:24px 0}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:30px 20px}
+article{position:relative;min-width:0}.book{display:block;background:none;border:0;padding:0;text-align:left;width:100%}
+.book img{display:block;width:100%;aspect-ratio:3/4;object-fit:cover;object-position:top;border-radius:10px;background:#272932;margin-bottom:10px}
+.book b{display:block;overflow-wrap:anywhere;line-height:1.35}.book:hover b,.star{color:#ffb46d}
+.star{position:absolute;right:8px;top:8px;background:#141519ec;font-size:22px;padding:2px 10px}
+progress{width:100%;height:5px;accent-color:#ffac61}#resume{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tools{position:sticky;top:0;background:#191b20f8;justify-content:center;padding:10px;z-index:1}
+#title{max-width:32vw;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#strip{max-width:860px;margin:auto}#strip img{display:block;width:100%;height:auto}
+#page{width:85px;margin:0}#message{color:#ffbb81;position:fixed;bottom:12px;left:12px;z-index:2;background:#181818}
+[hidden]{display:none!important}@media(max-width:700px){#title{display:none}input{margin:0}#grid{grid-template-columns:1fr 1fr}.tools{gap:5px}.tools button{padding:8px}}
+</style>
+<main id="shelf"><header><img src="/icon.png" alt=""> Manga Translator · On this PC</header>
+<h1>Offline library</h1>
+<button id="resume" hidden></button>
+<nav><button data-mode="all" class="active">All chapters</button><button data-mode="fav">Favourites</button><button data-mode="history">History</button>
+<input type="search" id="search" placeholder="Find a chapter or site" aria-label="Search"></nav>
+<p id="empty"></p><section id="grid"></section></main>
+<section id="reader" hidden><div class="tools"><button id="back">← Library</button><b id="title"></b>
+<button id="prev" aria-label="Previous page">‹</button><input id="page" type="number" min="1" aria-label="Page"><span id="total"></span><button id="next" aria-label="Next page">›</button></div>
+<div id="strip"></div></section><div role="status" id="message"></div>
+<script>
+const $=id=>document.getElementById(id), base='/library/books';
+let list=[], mode='all', current, pos, serial=Promise.resolve();
+async function api(url,body){
+ const res=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
+ if(!res.ok)throw Error('Library unavailable. Check the local server.');
+ return res.json();
+}
+function error(e){$('message').textContent=e.message}
+function cover(book,n){return base+'/'+book.id+'/'+n+'?v='+book.saved}
+function show(){
+ $('grid').replaceChildren();
+ const q=$('search').value.trim().toLowerCase();
+ const visible=list.filter(b=>(mode==='all'||(mode==='fav'?b.favorite:b.opened))&&(b.title+' '+b.site).toLowerCase().includes(q));
+ if(mode==='history')visible.sort((a,b)=>b.opened-a.opened);
+ const last=list.filter(b=>b.opened).sort((a,b)=>b.opened-a.opened)[0];
+ $('resume').hidden=!last;
+ if(last){$('resume').textContent='Continue reading · '+last.title+' · '+last.position+'/'+last.count;$('resume').onclick=()=>openBook(last)}
+ $('empty').textContent=visible.length?'':list.length?'No matching chapters.':'Open a translated chapter, then choose Save chapter in the extension. Saved copies stay on this PC.';
+ for(const b of visible){
+  const card=document.createElement('article');
+  card.innerHTML='<button class="book"><img loading="lazy" alt=""><b></b><small></small><progress></progress></button><button class="star" aria-label="Favourite"></button>';
+  const at=tag=>card.querySelector(tag);
+  at('img').src=cover(b,1);at('b').textContent=b.title;
+  at('small').textContent=b.site+' · '+(b.opened?b.position+' / ':'')+b.count+' pages';
+  at('progress').max=b.count;at('progress').value=b.opened?b.position:0;
+  at('.book').onclick=()=>openBook(b);
+  at('.star').textContent=b.favorite?'★':'☆';at('.star').setAttribute('aria-pressed',!!b.favorite);
+  at('.star').onclick=async()=>{try{await api(base+'/'+b.id,{favorite:!b.favorite});b.favorite=!b.favorite;show()}catch(e){error(e)}};
+  const remove=document.createElement('button');
+  remove.textContent='Remove';remove.style.cssText='font-size:13px;color:#bbbdc7;padding:4px 9px';
+  remove.onclick=async()=>{
+    if(!confirm('Remove “'+b.title+'” from this PC? This also clears its offline reading history.'))return;
+    try{await api('/library/remove/'+b.id,{});list=list.filter(x=>x!==b);show()}catch(e){error(e)}
+  };
+  card.append(remove);$('grid').append(card);
+ }
+}
+function save(){
+
+ if(!current)return;
+ const b=current,n=pos;b.position=n;b.opened=Date.now()/1000;
+ serial=serial.then(()=>api(base+'/'+b.id,{position:n})).catch(error);
+}
+function openBook(b){
+ current=b;$('shelf').hidden=true;$('reader').hidden=false;$('title').textContent=b.title;
+ $('page').max=b.count;$('total').textContent='/ '+b.count;
+ jump(b.position);
+}
+function jump(n){
+ pos=Math.min(current.count,Math.max(1,Math.floor(n)||1));
+ $('page').value=pos;$('prev').disabled=pos===1;$('next').disabled=pos===current.count;
+ const pic=new Image();pic.alt='Page '+pos;pic.src=cover(current,pos);
+ pic.onerror=()=>error(Error('Page unavailable. Save this chapter again.'));
+ $('strip').replaceChildren(pic);window.scrollTo(0,0);save();
+}
+$('page').onchange=e=>jump(Number(e.target.value));
+$('prev').onclick=()=>jump(pos-1);$('next').onclick=()=>jump(pos+1);
+$('back').onclick=()=>{current=null;$('strip').replaceChildren();$('reader').hidden=true;$('shelf').hidden=false;show();scrollTo(0,0)};
+document.onkeydown=e=>{if(!current||e.target.tagName==='INPUT')return;
+ if(e.key==='ArrowRight')$('next').click();if(e.key==='ArrowLeft')$('prev').click();if(e.key==='Escape')$('back').click()};
+$('search').oninput=show;
+for(const b of document.querySelectorAll('[data-mode]'))b.onclick=()=>{mode=b.dataset.mode;document.querySelector('.active').classList.remove('active');b.classList.add('active');show()};
+api(base).then(data=>{list=data;show()}).catch(error);
+</script></html>
