@@ -28,19 +28,57 @@ Japanese · Korean · Chinese · English → हिन्दी
 
 <div align="center">
 
+### English se Hindi · Asli translation
+
+| Original English | Hindi translation |
+|---|---|
+| [<img src="docs/translation-en.jpg" width="420" alt="Doll Festival ke baare mein English dialogue wala manga page">](docs/translation-en.jpg) | [<img src="docs/translation-hi.jpg" width="420" alt="Hindi dialogue वाला page — हम डॉल फेस्टिवल में ऐसे ही नहीं आए हैं।">](docs/translation-hi.jpg) |
+
+*Ye Manga Translator ka saved output hai. Full size mein dekhne ke liye kisi bhi image par click karo.*
+
+</div>
+
+## Translation ki problems aur unke fixes
+
+### 1. Oval bubble mein Hindi bahut chhoti dikh rahi thi
+
+Upar purana layout hai aur neeche naya. Ab beech ki lines ko zyada jagah milti hai. Beech wale example mein wahi dialogue 24 px se badhkar 28 px mein fit hua.
+
+![Teen Hindi dialogues ka purana aur naya layout](docs/oval-fitting.png)
+
+### 2. Do images ke beech bubble kat raha tha
+
+<details>
+<summary>Asli webtoon aur Hindi output dekho (lambi images)</summary>
+
+Ship ke neeche “FIRE THE CROSSBOW NOW!!!” wala bubble dekho. Uska aadha hissa safed gap mein hai aur baaki agle panel mein. Hindi output mein bhi usi bubble ko dekho. Neeche kuch stylised SFX abhi original script mein hain.
+
+| Original English | Hindi translation |
+|---|---|
+| [![Original webtoon strip](docs/webtoon-en.jpg)](docs/webtoon-en.jpg) | [![Hindi webtoon strip](docs/webtoon-hi.jpg)](docs/webtoon-hi.jpg) |
+
+</details>
+
+Is chhote demo mein laal line dikhati hai ki image kahan se kati thi.
+
+| Original English | Hindi translation |
+|---|---|
+| <img src="docs/webtoon_before.png" width="420" alt="Laal line par kata English bubble"> | <img src="docs/webtoon_after.png" width="420" alt="Cut ke dono taraf Hindi dialogue"> |
+
+### 3. Sound effect ka rang badal jaata tha
+
+Is rendering test mein neeche **धड़ाम!** ko kaale aur laal rang mein dekho. Safed outline se text background par saaf dikhta hai.
+
+![Kaale aur laal rang mein Hindi sound effect ka test](docs/lettering-qa.png)
+
+### 4. Bolne wale ke hisaab se Hindi verb badalna
+
 | Pehle | Baad mein |
 |---|---|
 | <img src="docs/demo_before.png" width="420"> | <img src="docs/demo_after.png" width="420"> |
 
 *Ye demo page README ke liye banaya gaya hai. Left mein ladki bol rahi hai ("थक गई"), right mein ladka ("छोड़ दूंगा").*
 
-| Webtoon: split bubble, before | After |
-|---|---|
-| <img src="docs/webtoon_before.png" width="420"> | <img src="docs/webtoon_after.png" width="420"> |
-
-*Is README ke liye banaya demo, jise webtoon sites ki tarah laal line par do tasveeron mein kaata gaya hai. Beech wala bubble cut ke aar-paar hai; wo poora padha gaya aur dono tasveeron par sahi bana.*
-
-</div>
 
 ## Overview
 

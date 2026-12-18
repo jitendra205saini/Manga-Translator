@@ -28,19 +28,56 @@ Japanese · Korean · Chinese · English → हिन्दी
 
 <div align="center">
 
+### English to Hindi · Actual translation
+
+| English input | Hindi output |
+|---|---|
+| [<img src="docs/translation-en.jpg" width="420" alt="English manga page with dialogue about the Doll Festival">](docs/translation-en.jpg) | [<img src="docs/translation-hi.jpg" width="420" alt="Hindi output with the dialogue हम डॉल फेस्टिवल में ऐसे ही नहीं आए हैं।">](docs/translation-hi.jpg) |
+
+*Saved output from Manga Translator. Click either image to view it at full size.*
+
+</div>
+
+## Translation fixes in pictures
+
+### 1. Hindi text looked too small in oval bubbles
+
+The top row shows the previous renderer. The bottom row gives the middle lines more room. In the centre example, the same sentence fits at 28 px instead of 24 px.
+
+![Three Hindi dialogues in oval bubbles, previous layout above and new layout below](docs/oval-fitting.png)
+
+### 2. A bubble was cut between two images
+
+<details>
+<summary>Open the saved webtoon input and Hindi output (long images)</summary>
+
+Look just below the ship. The command “FIRE THE CROSSBOW NOW!!!” straddles the white gap and the next panel. Compare the Hindi lettering in the same bubble. Some stylised effects below it remain in the original script.
+
+| English input | Hindi output |
+|---|---|
+| [![Original webtoon strip](docs/webtoon-en.jpg)](docs/webtoon-en.jpg) | [![Translated webtoon strip](docs/webtoon-hi.jpg)](docs/webtoon-hi.jpg) |
+
+</details>
+
+The shorter demo marks the exact image boundary in red.
+
+| English input | Hindi output |
+|---|---|
+| <img src="docs/webtoon_before.png" width="420" alt="English bubble crossing the red cut"> | <img src="docs/webtoon_after.png" width="420" alt="Hindi dialogue on both sides of the cut"> |
+
+### 3. Sound effects lost their colour
+
+This rendering test compares black and red lettering for **धड़ाम!** on the bottom row. The white outline keeps the sound effect distinct from the background.
+
+![Hindi lettering test with black and red sound effects](docs/lettering-qa.png)
+
+### 4. Hindi verbs need to match the speaker
+
 | Before | After |
 |---|---|
 | <img src="docs/demo_before.png" width="420"> | <img src="docs/demo_after.png" width="420"> |
 
 *Demo page made for this README. The speaker on the left is a girl ("थक गई"), on the right a boy ("छोड़ दूंगा").*
-
-| Webtoon: split bubble, before | After |
-|---|---|
-| <img src="docs/webtoon_before.png" width="420"> | <img src="docs/webtoon_after.png" width="420"> |
-
-*Demo strip made for this README, cut into two images at the red line the way webtoon sites do. The middle bubble crosses the cut; it is read whole and drawn back across both images.*
-
-</div>
 
 ## Overview
 
