@@ -15,6 +15,15 @@ LANG_DIR = {"ko": "korean", "zh_hans": "chinese", "zh_hant": "chinese", "en": "e
 DET_LIMIT = 1280          # lambi side isse badi ho to chhota karke dhundho
 REC_H = 48
 
+# BGR pixels have only 256 possible values. Preserve the original rounding
+# while avoiding full-size float64 buffers on every detector call.
+_VALUES = np.arange(256, dtype=np.float32).reshape(1, 256, 1) / 255.0
+_LUT = ((_VALUES - (0.485, 0.456, 0.406)) / (0.229, 0.224, 0.225)).astype(np.float32)
+
+
+def _normalize(arr):
+    return np.ascontiguousarray(cv2.LUT(arr, _LUT).transpose(2, 0, 1)[None])
+
 _det = None
 _rec = {}
 _dicts = {}
@@ -63,9 +72,7 @@ def _detect(arr):
     h, w = arr.shape[:2]
     s = min(1.0, DET_LIMIT / max(h, w))
     nh, nw = max(32, int(round(h * s / 32)) * 32), max(32, int(round(w * s / 32)) * 32)
-    x = cv2.resize(arr, (nw, nh)).astype(np.float32) / 255.0
-    x = (x - (0.485, 0.456, 0.406)) / (0.229, 0.224, 0.225)
-    x = x.transpose(2, 0, 1)[None].astype(np.float32)
+    x = _normalize(cv2.resize(arr, (nw, nh)) if (w, h) != (nw, nh) else arr)
     prob = _det.run(None, {"x": x})[0][0, 0]
     mask = (prob > 0.3).astype(np.uint8)
     contours, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
@@ -111,7 +118,8 @@ def _rec_batch(sess, chars, crops):
 def recognize(img, lang):
     """img: PIL RGB. Lines upar se neeche."""
     global _det, _cpu_only
-    arr = cv2.cvtColor(np.asarray(img.convert("RGB")), cv2.COLOR_RGB2BGR)  # Paddle BGR par train hua
+    rgb = img if img.mode == "RGB" else img.convert("RGB")
+    arr = cv2.cvtColor(np.asarray(rgb), cv2.COLOR_RGB2BGR)
     with _lock:
         try:
             sess, chars = _load(lang)
@@ -123,13 +131,14 @@ def recognize(img, lang):
             _cpu_only, _det = True, None
             sess, chars = _load(lang)
             boxes = _detect(arr)
-        # line ke charon taraf thodi jagah: tight crop mein Korean ke stroke kat jaate (무 -> 부, 줄 -> 출)
-        H, W = arr.shape[:2]
-        crops = []
-        for x0, y0, x1, y1 in boxes:
-            m = max(3, int(0.15 * (y1 - y0)))
-            crops.append(arr[max(0, y0 - m):min(H, y1 + m), max(0, x0 - m):min(W, x1 + m)])
-        res = _rec_batch(sess, chars, crops) if crops else []
-    lines = [{"text": t, "box": b} for b, (t, sc) in zip(boxes, res) if t and sc >= 0.5]
+    # _load always pins recognition to CPU. Let LaMa use DirectML meanwhile.
+    H, W = arr.shape[:2]
+    crops = []
+    for x0, y0, x1, y1 in boxes:
+        m = max(3, int(0.15 * (y1 - y0)))
+        crops.append(arr[max(0, y0 - m):min(H, y1 + m), max(0, x0 - m):min(W, x1 + m)])
+    res = _rec_batch(sess, chars, crops) if crops else []
+    lines = [{"text": t, "box": b, "confidence": sc}
+             for b, (t, sc) in zip(boxes, res) if t and sc >= 0.5]
     lines.sort(key=lambda l: (l["box"][1], l["box"][0]))
     return lines

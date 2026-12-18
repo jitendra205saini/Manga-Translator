@@ -27,7 +27,73 @@ def png(level, color="white"):
     return buf.getvalue()
 
 
+class CropTests(unittest.TestCase):
+    def test_weak_longer_read_does_not_overwrite_dialogue(self):
+        group = dict(kind="bubble", text="WAIT", box=(20, 20, 90, 70))
+        weak = [{"text": "WA1TTT", "confidence": .55, "box": (0, 0, 10, 10)}]
+        with patch.object(tr.paddle_ocr, "recognize", return_value=weak) as read:
+            tr._reocr_paddle(Image.new("RGB", (120, 100)), [group])
+        self.assertEqual(group["text"], "WAIT")
+        self.assertEqual(read.call_count, 1)
+
+    def test_upscale_maps_coordinates_back_and_caps_attempts(self):
+        groups = [dict(kind="bubble", text="", box=(20, 20, 90, 70)) for _ in range(4)]
+        def scan(img, lang):
+            if img.width == 86:
+                return []
+            return [{"text": "WAIT", "confidence": .96, "box": (20, 10, 80, 50)}]
+        with patch.object(tr.paddle_ocr, "recognize", side_effect=scan) as read:
+            tr._reocr_paddle(Image.new("RGB", (120, 100)), groups)
+        self.assertEqual(read.call_count, 7)
+        self.assertEqual(groups[0]["lines"][0]["box"], (22, 17, 52, 37))
+        self.assertEqual(groups[-1]["text"], "")
+
+
 class SeamTests(unittest.TestCase):
+    def test_crop_ocr_uses_bubble_center_and_half_open_edges(self):
+        groups = [{"box": (0, 10, 30, 40), "bbox": (0, 0, 40, 100)},
+                  {"box": (0, 80, 40, 120)},
+                  {"box": (0, 20, 40, 40)},
+                  {"box": (0, 80, 40, 90), "bbox": (0, 60, 40, 160)}]
+        self.assertEqual(tr._owned_groups(groups, 50, 50), groups[:1])
+        self.assertEqual(tr._owned_groups(groups, 100, 50), [groups[1], groups[3]])
+
+    def test_sound_fallback_only_for_standalone_english_effects(self):
+        import llm
+        with patch.object(tr, "llm", llm):
+            g = {"text": "BOOM!!", "kind": "free"}
+            self.assertEqual(tr._sound_fallback(g, "Boom!"), llm.SFX_MARK + "धड़ाम!")
+            self.assertEqual(tr._sound_fallback(g, "धमाका!"), "धमाका!")
+            self.assertEqual(tr._sound_fallback(dict(g, kind="bubble"), ""), "")
+            self.assertEqual(tr._sound_fallback(dict(g, text="A big boom"), ""), "")
+
+    def test_expand_both_edges_and_shift_other_boxes(self):
+        page = Image.new("RGB", (400, 800))
+        strips = [png(1), png(1)]
+        st = tr._stitch(page, strips, strips)
+        dets = [{"label": "bubble", "box": (10, 0, 200, 700)},
+                {"label": "text_free", "box": (30, 1100, 180, 1800)},
+                {"label": "text_bubble", "box": (10, 710, 200, 800)}]
+        found = [{"label": "bubble", "box": (12, 100, 200, 1200), "score": .9},
+                 {"label": "text_free", "box": (30, 1600, 180, 2500), "score": .8}]
+        with patch.object(tr.detector, "detect", return_value=found) as detect:
+            wider, result = tr._expand_seam(page, st, dets, strips, strips)
+        detect.assert_called_once()
+        self.assertEqual(wider[1:], (1000, 1000, 2, 2))
+        self.assertEqual(result[:2], found)
+        self.assertEqual(result[2]["box"], (10, 1210, 200, 1300))
+
+    def test_ordinary_page_and_unrelated_edge_avoid_bad_matches(self):
+        page = Image.new("RGB", (400, 800))
+        strips = [png(1), png(1)]
+        st = tr._stitch(page, strips, [])
+        with patch.object(tr.detector, "detect") as detect:
+            tr._expand_seam(page, st, [{"box": (0, 0, 100, 300)}], strips, [])
+            detect.assert_not_called()
+            detect.return_value = [{"label": "text_free", "box": (10, 100, 100, 520)}]
+            original = [{"label": "text_free", "box": (10, 0, 100, 650)}]
+            self.assertEqual(tr._expand_seam(page, st, original, strips, []), (st, original))
+
     def render(self, edits):
         img = Image.new("RGB", (100, 140), "white")
         out = img.copy()

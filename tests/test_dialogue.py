@@ -26,6 +26,48 @@ class DialogueTests(unittest.TestCase):
         self.assertNotEqual(key("view?title_no=21"), key("view?title_no=22"))
         self.assertEqual(key("manga/sun/chapter-2"), "reader.example/manga/sun")
 
+    def test_chapter_resume_and_forward_only_summary(self):
+        import json
+        urls = [f"https://reader.example/manga/sun/chapter-{i}?utm=1" for i in (9, 10, 11)]
+        key = llm.series_key(urls[0])
+        a, b, c = map(llm.chapter_key, urls)
+        self.assertEqual(a, llm.previous_chapter(urls[1]))
+        self.assertNotEqual(llm.chapter_key("/read?chapter=1"), llm.chapter_key("/read?chapter=2"))
+        self.assertIsNone(llm.previous_chapter("/read/chapter-2.5"))
+        llm.update_memory(key, {"Mira": "f"}, [["Wait", "रुको"]], chapter=a, summary="Arrival")
+        llm.update_memory(key, None, [["Go", "जाओ"]], chapter=c, summary="Future")
+        llm._memory = json.loads(Path(llm.MEMORY_PATH).read_text(encoding="utf8"))
+        current = llm.get_memory(key, b, a)
+        self.assertEqual(current["summary"], "Arrival")
+        self.assertEqual(current["characters"], {"Mira": "f"})
+        self.assertEqual(current["recent"], [])
+        self.assertEqual(llm.get_memory(key, a)["recent"], [["Wait", "रुको"]])
+        self.assertNotIn("chapters", current)
+
+    def test_directional_address_and_sfx(self):
+        speakers = {1: {"speaker":"Mira-san", "listener":"Raj"},
+                    2: {"speaker":"Raj", "listener":"Mira"},
+                    3: {"speaker":"Mira", "listener":"Raj", "sfx":True}}
+        forms = llm._addresses(speakers, ["आप कैसे हैं?", "तुम ठीक हो?", "तू"])
+        self.assertEqual(forms, {"mira -> raj":"आप", "raj -> mira":"तुम"})
+        llm.update_memory("sun", None, [], chapter="1", addresses=forms)
+        self.assertEqual(llm.get_memory("sun", "2", "1")["addresses"], forms)
+        self.assertFalse(llm.get_memory("moon", "2", "1")["addresses"])
+
+    def test_same_chapter_jobs_wait_for_prior_completion(self):
+        tasks = []
+        def submit(fn, *args):
+            tasks.append((fn, args))
+        with patch.object(llm._pool, "submit", side_effect=submit), patch.object(llm, "_run_batch") as run:
+            jobs = [[{"url": f"https://reader.example/manga/sun/chapter-{n}"}] for n in (1, 1, 2)]
+            for batch in jobs:
+                llm._schedule_batch(batch)
+            self.assertEqual(len(tasks), 2)
+            while tasks:
+                fn, args = tasks.pop(0)
+                fn(*args)
+            self.assertIs(run.call_args_list[2].args[0], jobs[1])
+
     def test_honorific_and_gender(self):
         llm.update_memory("a", {"Mira": {"g": "f", "hi": "मीरा"}}, [])
         llm.update_memory("a", {"Mira-san": {"g": "m", "hi": "मिरा"}}, [])

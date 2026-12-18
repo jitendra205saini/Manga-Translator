@@ -13,6 +13,30 @@ from PIL import Image, ImageDraw
 
 
 class Rendering(unittest.TestCase):
+    def test_oval_wrap_uses_middle_and_preserves_words(self):
+        draw = ImageDraw.Draw(Image.new("RGB", (200, 160)))
+        words = ["क्षेत्र"] * 7
+        lines = r._oval_lines(draw, words, r.get_font(20), 3, {})
+        self.assertEqual([len(line.split()) for line in lines], [2, 3, 2])
+        self.assertEqual(" ".join(lines), " ".join(words))
+
+    def test_irregular_mask_preserves_marks_and_blank_regions(self):
+        mask = r._ellipse_mask(230, 165, .02).astype(np.uint8)
+        mask[15:55, :75] = 0
+        mask[95:130, 165:] = 0
+        text = "तुम्हें यहाँ देखकर मुझे बहुत खुशी हुई!"
+        images = []
+        for level in (1, 255):
+            im = Image.new("RGBA", (230, 165))
+            draw = ImageDraw.Draw(im)
+            with patch.object(draw, "text", wraps=draw.text) as paint:
+                self.assertTrue(r.draw_in_mask(draw, text, mask * level, 0, 0,
+                                               (0, 0, 0), (255, 255, 255), 32, (90, 65, 140, 100)))
+                self.assertEqual(" ".join(call.args[1] for call in paint.call_args_list), text)
+            self.assertFalse(np.asarray(im)[:, :, 3][mask == 0].any())
+            images.append(im.tobytes())
+        self.assertEqual(*images)
+
     def test_mask_hole_and_edges(self):
         for w, h, text in [(220, 135, "तुम यहाँ क्या कर रहे हो?!"),
                            (85, 110, "ज़िम्मेदारियाँ"),

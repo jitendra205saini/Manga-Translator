@@ -117,12 +117,24 @@ def _latin_heavy(groups):
     return lat >= 8 and lat > 2 * cjk
 
 
+def _read_crop(crop, scale=1):
+    if scale > 1:
+        crop = crop.resize((crop.width * scale, crop.height * scale), Image.Resampling.LANCZOS)
+    lines = [dict(line) for line in paddle_ocr.recognize(crop, "en") if _letters(line.get("text"))]
+    for line in lines:
+        line["box"] = tuple(round(v / scale) for v in line["box"])
+    lines.sort(key=lambda line: (line["box"][1], line["box"][0]))
+    text = _fix_english(" ".join(line["text"] for line in lines)) if lines else ""
+    letters = sum(_letters(line["text"]) for line in lines)
+    score = sum(_letters(line["text"]) * line["confidence"] for line in lines) / max(1, letters)
+    return lines, text, score
+
+
 def _reocr_paddle(img, groups):
-    """Moti comic font ("ARE YOU THE GREAT BLACK DRAGON", "I WAS REALLY WORRIED") Windows OCR adha / kachra
-    padhta hai; PaddleOCR English bubble kaat kar sahi padhta hai. Har English bubble par dono mein jo zyada
-    asli akshar de (ya Windows wala kachra ho) wahi lo."""
+    """Compare Windows and crop OCR. Limit expensive rescans per page."""
     if not paddle_ocr.available("en"):
         return
+    retries = 3
     for g in groups:
         if g["kind"] != "bubble":
             continue
@@ -132,24 +144,31 @@ def _reocr_paddle(img, groups):
         if x1 - x0 < 16 or y1 - y0 < 12:
             continue
         try:
-            ls = paddle_ocr.recognize(img.crop((x0, y0, x1, y1)), "en")
+            crop = img.crop((x0, y0, x1, y1))
+            ls, new, score = _read_crop(crop)
         except Exception as e:
             print("[reocr] paddle fail:", e)
             return
-        ls = [l for l in ls if _letters(l.get("text"))]
-        if not ls:
-            continue
         old = g["text"] or ""
         junk = not old.strip() or "€" in old or not backup_api.clean(old)
-        new = " ".join(l["text"] for l in ls)
-        if not (junk or _letters(new) >= _letters(old) * 0.85):  # bubble crop par Paddle aksar behtar
+        if junk and score < 0.8 and retries and max(crop.size) <= 768:
+            retries -= 1
+            try:
+                alt = _read_crop(crop, 2)
+                if alt[2] > score and _letters(alt[1]) >= 0.85 * _letters(new):
+                    ls, new, score = alt
+            except Exception as e:
+                print("[reocr] upscale failed:", e)
+        if not ls or score < (0.65 if junk else 0.8):
+            continue
+        if not junk and _letters(new) < _letters(old) * 0.85:
             continue
         for l in ls:
             b = l["box"]
             l["box"] = (b[0] + x0, b[1] + y0, b[2] + x0, b[3] + y0)
         ls.sort(key=lambda l: (l["box"][1], l["box"][0]))
         g["lines"] = ls
-        g["text"] = _fix_english(new)
+        g["text"] = new
         g["thickness"] = statistics.median([_thick(l["box"]) for l in ls])
         print(f"[reocr] {old[:30]!r} -> {g['text'][:40]!r}")
 
@@ -598,13 +617,13 @@ def _b64png(im):
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def _stitch(img, prev_raws, next_raws):
+def _stitch(img, prev_raws, next_raws, limits=(SEAM_CTX, SEAM_CTX)):
     """Webtoon: site ne lambi image ko tukdon mein kaata, bubble do tukdon mein bat jaata hai.
     Upar wale tukdon ka neeche ka hissa + ye page + neeche walon ka upar ka hissa jodo.
     prev_raws / next_raws: paas wala pehle. Lautao (image, L, R, kitne upar wale, kitne neeche wale)."""
     W, h = img.size
 
-    def chain(raws):
+    def chain(raws, limit):
         out, tot = [], 0
         for raw in raws or []:
             try:
@@ -617,13 +636,13 @@ def _stitch(img, prev_raws, next_raws):
                 n = n.resize((W, max(1, round(n.height * W / n.width))))
             out.append(n)
             tot += n.height
-            if tot >= SEAM_CTX:
+            if tot >= limit:
                 break
         return out, tot
 
-    prev, pt = chain(prev_raws)
-    nxt, nt = chain(next_raws)
-    L, R = min(SEAM_CTX, pt), min(SEAM_CTX, nt)
+    prev, pt = chain(prev_raws, limits[0])
+    nxt, nt = chain(next_raws, limits[1])
+    L, R = min(limits[0], pt), min(limits[1], nt)
     if not L and not R:
         return img, 0, 0, 0, 0
     out = Image.new("RGB", (W, L + h + R))
@@ -643,10 +662,76 @@ def _region(g):
     return g.get("bbox") or g["box"]
 
 
+def _owned_groups(groups, top, height):
+    # Use the whole bubble centre, even when the text sits on another strip.
+    owned = []
+    for group in groups:
+        _, y0, _, y1 = _region(group)
+        if top <= (y0 + y1) / 2 < top + height:
+            owned.append(group)
+    return owned
+
+
+def _expand_seam(page, stitched, dets, prev_raws, next_raws):
+    """Extend only detections crossing the page seam and reaching the crop edge."""
+    img, top, bottom, _, _ = stitched
+    edges = []
+    for d in dets:
+        _, y, _, end = d["box"]
+        edges.append((top == SEAM_CTX and y <= 16 and end > top,
+                      bottom == SEAM_CTX and end >= img.height - 16 and y < top + page.height))
+    limits = tuple(1000 if any(e[i] for e in edges) else SEAM_CTX for i in (0, 1))
+    if max(limits) == SEAM_CTX:
+        return stitched, dets
+    wider = _stitch(page, prev_raws, next_raws, limits)
+    big, new_top, new_bottom, _, _ = wider
+    shift = new_top - top
+    if not shift and new_bottom == bottom:
+        return stitched, dets
+    candidates = detector.detect(big)
+    updated, changed = [], False
+    for d, (up, down) in zip(dets, edges):
+        x, y, right, end = d["box"]
+        box = (x, y + shift, right, end + shift)
+        matches = []
+        if (up and shift) or (down and new_bottom > bottom):
+            for c in candidates:
+                a, b, r, z = c["box"]
+                if c["label"] != d["label"] or not ((up and b < box[1] - 4) or
+                                                     (down and z > box[3] + 4)):
+                    continue
+                overlap = max(0, min(right, r) - max(x, a))
+                vertical = min(box[3], z) - max(box[1], b)
+                if overlap >= .7 * max(right - x, r - a) and vertical >= .85 * (end - y):
+                    matches.append(c)
+        if matches:
+            updated.append(max(matches, key=lambda c: c["score"]))
+            changed = True
+        else:
+            updated.append(dict(d, box=box))
+    return (wider, updated) if changed else (stitched, dets)
+
+
+_SOUNDS = {"BOOM": "धड़ाम!", "BANG": "धाँय!", "THUD": "धप्प!", "WHAM": "धड़ाम!",
+           "WHOOSH": "फूँऽ!", "SPLASH": "छपाक!", "CLANG": "टनन्!", "SMACK": "चटाक!"}
+
+
+def _sound_fallback(group, translated):
+    """Rescue standalone artwork sounds only when no Hindi was supplied."""
+    if group["kind"] != "free" or group.get("bbox"):
+        return translated
+    source = (group.get("text") or "").strip().upper().rstrip("!.…")
+    if source not in _SOUNDS or llm.strip_marks(translated).strip().upper().rstrip("!.…") not in ("", source):
+        return translated
+    return llm.SFX_MARK + _SOUNDS[source]
+
+
 async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next_raws=None, backup=False):
     t0 = time.time()
     own_w, own_h = img.size
-    img, L, R, n_prev, n_next = await asyncio.to_thread(_stitch, img, prev_raws, next_raws)
+    page = img
+    stitched = await asyncio.to_thread(_stitch, page, prev_raws, next_raws)
+    img, L, R, n_prev, n_next = stitched
     if own_h < 150 and not (L or R):
         # webtoon ki patli patti akeli aayi (padosi tukde nahi mile): isme poora bubble ho hi nahi sakta,
         # AI se anuvaad karwaya to galat Hindi patti par likh di jaati thi. Waisi hi chhod do.
@@ -659,6 +744,9 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
     # GPU (DirectML) par detector, PaddleOCR, manga-ocr ek saath chale to onnxruntime crash: isliye lock mein
     async with _ocr_lock:
         dets = await asyncio.to_thread(detector.detect, img)
+        if L == SEAM_CTX or R == SEAM_CTX:
+            stitched, dets = await asyncio.to_thread(_expand_seam, page, stitched, dets, prev_raws, next_raws)
+            img, L, R, n_prev, n_next = stitched
     own_text = [d for d in dets if d["label"] != "bubble"
                 and L <= (d["box"][1] + d["box"][3]) / 2 < L + own_h]
     own_bubble = any(d["label"] == "bubble" and L <= (d["box"][1] + d["box"][3]) / 2 < L + own_h
@@ -716,11 +804,10 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
                 d.pop("mocr", None)
             lang, lines = "en", (await _ocr(img, "en") or [])
             groups, lang = await asyncio.to_thread(ml_groups, img, lines, "en", dets)
-        if lang == "en":
+        if L or R:
+            groups = _owned_groups(groups, L, own_h)
+        if lang == "en" and groups:
             await asyncio.to_thread(_reocr_paddle, img, groups)
-    if L or R:
-        # bubble usi page ka jiske andar uska beech hai; padosi wale padosi khud karega
-        groups = [g for g in groups if L <= (_region(g)[1] + _region(g)[3]) / 2 < L + own_h]
     if not groups and (L or R):
         # apna koi bubble nahi, par padosi ka kata bubble is par chipkana pad sakta hai: asli image hi lauta do
         result = {"image": await asyncio.to_thread(_encode_strip, img, L, own_h), "lang": lang, "bubbles": 0, "provider": "none"}
@@ -757,6 +844,8 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
                 print(f"[translate] koi translator nahi chala ({e}): page original")
                 provider = "skip"
                 hindi = [""] * len(groups)
+        if lang == "en" and provider != "skip":
+            hindi = [_sound_fallback(g, h) for g, h in zip(groups, hindi)]
         result = await asyncio.to_thread(
             _render_page, img, groups, hindi, pre, lang, provider, own_w, own_h, L, R, n_prev, n_next)
         for g, h in zip(groups, hindi):

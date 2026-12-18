@@ -2,6 +2,7 @@
 server/config.json
 # local data
 server/memory.json
+server/memory.json.tmp
 server/debug/
 server/bin/
 manga_env/

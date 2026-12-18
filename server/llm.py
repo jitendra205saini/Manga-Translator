@@ -127,21 +127,43 @@ def series_key(page_url):
     return m.group(1) + "/" + "/".join(parts)
 
 
-def get_memory(key):
+def chapter_key(url):
+    """Keep chapter identity without storing signed URLs or tracking tokens."""
+    import hashlib
+    from urllib.parse import urlsplit, parse_qs
+    u = urlsplit(url or "")
+    q = parse_qs(u.query)
+    fields = ("chapter", "chapter_id", "chapter_no", "ch", "episode", "episode_no",
+              "episode_id", "ep", "volume", "vol", "id")
+    identity = [u.path.rstrip("/"), [(k, q[k][0]) for k in fields if k in q]]
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:24]
+
+
+def previous_chapter(url):
+    """Only infer a predecessor for explicit, integer chapter/episode numbers."""
+    match = re.search(r"(?i)(?:[/_-](?:chapter|ch|episode|ep)[/_-]?|[?&](?:chapter|episode_no|episode|ch)=)([0-9]+)(?=/?(?:[?&#]|$))", url or "")
+    if not match or len(match[1]) > 9 or int(match[1]) < 1:
+        return None
+    number = str(int(match[1]) - 1)
+    if match[1].startswith("0"):
+        number = number.zfill(len(match[1]))
+    return chapter_key(url[:match.start(1)] + number + url[match.end(1):])
+
+
+def get_memory(key, chapter=None, previous=None):
     with _mem_lock:
-        m = json.loads(json.dumps(_memory.get(key, {"characters": {}, "recent": []})))
+        record = _memory.get(key, {"characters": {}, "recent": []})
+        view = {k: v for k, v in record.items() if k != "chapters"}
+        if chapter is not None:
+            scene = record.get("chapters", {}).get(chapter, {})
+            prior = record.get("chapters", {}).get(previous, {})
+            view.update(recent=scene.get("recent", []),
+                        summary=scene.get("summary") or prior.get("summary", ""),
+                        addresses={**prior.get("addresses", {}), **scene.get("addresses", {})})
+        m = json.loads(json.dumps(view))
     m.setdefault("names", {})
     m.setdefault("alias", {})
     return m
-
-
-def set_summary(key, text):
-    """Kahani ab tak (AI har batch ke saath 1-2 line deta hai): agle pages ka lehja aur context."""
-    text = re.sub(r"\s+", " ", str(text or "")).strip()[:400]
-    if not text:
-        return
-    with _mem_lock:
-        _memory.setdefault(key, {"characters": {}, "recent": []})["summary"] = text
 
 
 def _norm_name(n):
@@ -149,7 +171,7 @@ def _norm_name(n):
     return re.sub(r"[\s\-_.]+", " ", n).strip().lower()
 
 
-def update_memory(key, characters, recent_pairs):
+def update_memory(key, characters, recent_pairs, *, chapter=None, summary="", addresses=None):
     """characters: {"Name": "m|f"} ya {"Name": {"g": "m|f", "hi": "देवनागरी"}}.
     Naam ki pehli Hindi spelling pakki; baad mein alag aaye to alias (output mein pakki se badli jaati hai)."""
     with _mem_lock:
@@ -176,10 +198,29 @@ def update_memory(key, characters, recent_pairs):
         m["names"] = dict(list(names.items())[-40:])
         canonical = set(m["names"].values())
         m["alias"] = {a: b for a, b in list(alias.items())[-80:] if a not in canonical and b in canonical}
-        m["recent"] = (m["recent"] + recent_pairs)[-8:]
+        if chapter is None:
+            m["recent"] = (m["recent"] + recent_pairs)[-8:]
+        else:
+            chapters = m.setdefault("chapters", {})
+            scene = chapters.pop(chapter, {})
+            history = scene.get("recent", [])
+            if recent_pairs and history[-len(recent_pairs):] != recent_pairs:
+                history = (history + recent_pairs)[-8:]
+            scene["recent"] = history
+            if isinstance(summary, str) and summary.strip():
+                scene["summary"] = " ".join(summary.split())[:400]
+            forms = scene.setdefault("addresses", {})
+            for pair, form in (addresses or {}).items():
+                forms[pair] = form
+            scene["addresses"] = dict(list(forms.items())[-20:])
+            chapters[chapter] = scene
+            while len(chapters) > 12:
+                del chapters[next(iter(chapters))]
+            m.update(recent=history, summary=scene.get("summary", ""))
         try:
-            with open(MEMORY_PATH, "w", encoding="utf-8") as f:
+            with open(MEMORY_PATH + ".tmp", "w", encoding="utf-8") as f:
                 json.dump(_memory, f, ensure_ascii=False, indent=1)
+            os.replace(MEMORY_PATH + ".tmp", MEMORY_PATH)
         except Exception as e:
             print("[memory] save fail:", e)
 
@@ -260,7 +301,9 @@ Text bubbles (OCR output, may contain small OCR mistakes; box = [x0,y0,x1,y1] on
 
 Story so far: {memory.get("summary") or "unknown (start of reading)"}
 Known characters in this series: {chars}
-Recent dialogue from this series (may be from another scene, context only):
+Earlier forms of address (speaker -> listener, use only if both match):
+{json.dumps(memory.get("addresses", {}), ensure_ascii=False)}
+Recent dialogue from this chapter (context only):
 {recent}
 
 Rules:
@@ -311,7 +354,7 @@ Rules:
   "scary" (horror, dripping or creepy lettering), "elegant" (royal, old-fashioned, fancy script), else "normal".
 
 Return ONLY JSON:
-{{"lines": [{{"id": 1, "gender": "m|f|u", "speaker": "name or empty", "hi": "Hindi text", "sfx": false, "style": "normal"}}],
+{{"lines": [{{"id": 1, "gender": "m|f|u", "speaker": "name or empty", "listener": "name only if certain, else empty", "hi": "Hindi text", "sfx": false, "style": "normal"}}],
   "summary": "1-2 short sentences in English: the story so far including these pages (who, where, what is happening)",
   "characters": {{"Name": {{"g": "m|f", "hi": "name in Devanagari"}}}}}}
 Put every named character who speaks or is named on these pages in "characters".
@@ -797,7 +840,8 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
     """pages = [(img, groups), ...]. Return ([hindi_list per page], provider) ya None."""
     cfg = load_config()
     key = series_key(page_url)
-    memory = get_memory(key)
+    chapter = chapter_key(page_url)
+    memory = get_memory(key, chapter, previous_chapter(page_url)) if key != "unknown" else {"characters": {}, "recent": []}
     all_groups = [g for _, gs in pages for g in gs]
     total = len(all_groups)
 
@@ -844,7 +888,8 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
                 data = _parse_json(PROVIDERS[name](cfg, prompt_txt, None, prompt_txt))
                 by_id = {int(l["id"]): l for l in data.get("lines", []) if "id" in l}
             hindi = [clean_hi(by_id.get(i, {}).get("hi", "")) for i in range(1, total + 1)]
-            update_memory(key, data.get("characters"), [])
+            if not _retry and key != "unknown" and any(hindi):
+                update_memory(key, data.get("characters"), [])
             hindi = [h if by_id.get(i, {}).get("sfx") is True else fix_names(h, key)
                      for i, h in enumerate(hindi, 1)]
             # SFX ka nishaan: render isse bada comic style mein likhta hai
@@ -853,8 +898,6 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
             # style (chillana, sochna, narration...) ka nishaan: render usi hisaab se font chunta hai
             hindi = [style_mark(by_id.get(i, {}).get("style")) + h if h else h
                      for i, h in zip(range(1, total + 1), hindi)]
-            if not _retry and data.get("summary"):
-                set_summary(key, data["summary"])
             if not any(hindi) and not by_id:
                 raise RuntimeError("koi translation nahi aayi")
             # AI ne bubbles pehchane par sab "" diye (watermark / bina text ka page): page waisa hi rahe, fail nahi
@@ -866,8 +909,11 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
                 omitted = {i for i, g in enumerate(all_groups)
                            if i + 1 not in by_id and g.get("kind") == "bubble" and imgs}
                 hindi = _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted)
-            if not _retry:
-                update_memory(key, None, _dialogue_history(all_groups, hindi, by_id))
+            hindi = ["" if _corrupt_output(g, h) else h for g, h in zip(all_groups, hindi)]
+            if not _retry and key != "unknown" and any(hindi):
+                update_memory(key, None, _dialogue_history(all_groups, hindi, by_id),
+                              chapter=chapter, summary=data.get("summary"),
+                              addresses=_addresses(by_id, hindi))
             out, k = [], 0
             for _, gs in pages:
                 out.append(hindi[k:k + len(gs)])
@@ -918,18 +964,52 @@ def _dialogue_history(groups, hindi, by_id):
     return pairs[-8:]
 
 
+def _addresses(by_id, hindi):
+    forms = {}
+    for i, text in enumerate(hindi, 1):
+        info = by_id.get(i, {})
+        if not text or info.get("sfx") or SFX_MARK in text:
+            continue
+        pair = [_norm_name(info.get(field)) for field in ("speaker", "listener")]
+        if pair[0] == pair[1] or any(n in ("", "unknown", "none", "unnamed") or
+                                    len(n) > 40 or not all(c.isalpha() or c == " " for c in n)
+                                    for n in pair):
+            continue
+        found = set(re.findall(r"(?:^|\s)(आप|तुम|तू)(?=$|[\s,.!?।])", strip_marks(text)))
+        if len(found) == 1:
+            forms[" -> ".join(pair)] = found.pop()
+    return forms
+
+
 def _has_words(text):
     return len(re.findall(r"[^\W\d_]", str(text or ""))) >= 2
+
+
+def _corrupt_output(group, h):
+    """Reject broken encoding and long generation loops, preserving short chants."""
+    text = strip_marks(h)
+    if "\ufffd" in text:
+        return True
+    if SFX_MARK in (h or "") or not _has_words(group.get("text")):
+        return False
+    words = text.split()
+    if len(words) < 12 or len(words) <= 2 * len(group["text"].split()):
+        return False
+    for size in range(1, min(8, len(words) // 4) + 1):
+        if words[-4 * size:] == words[-size:] * 4:
+            return True
+    return False
 
 
 def _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted=()):
     """Jin bubbles mein asli shabd the par jawab khaali / "..." aaya, sirf unhe ek baar dobara puchho."""
     miss = [i for i, (g, h) in enumerate(zip(all_groups, hindi))
-            if i in omitted or _bad_script(h) or
+            if i in omitted or _bad_script(h) or _corrupt_output(g, h) or
             (_has_words(g.get("text")) and
              (not any(c.isalnum() for c in strip_marks(h)) or _still_english(h)))]
     if not miss:
         return hindi
+    hindi = ["" if _corrupt_output(g, h) else h for g, h in zip(all_groups, hindi)]
     sub, idx, k = [], [], 0
     for im, gs in pages:
         mine = [i for i in miss if k <= i < k + len(gs)]
@@ -948,7 +1028,8 @@ def _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted=()):
     flat = [h for part in res[0] for h in part]
     hindi = list(hindi)
     for i, h in zip(idx, flat):
-        if h and any(c.isalnum() for c in strip_marks(h)) and not _bad_script(h) and not _still_english(h):
+        if (h and any(c.isalnum() for c in strip_marks(h)) and not _bad_script(h)
+                and not _still_english(h) and not _corrupt_output(all_groups[i], h)):
             hindi[i] = h
     # dobara bhi galat lipi aayi to Urdu akshar Devanagari mein badlo (font mein Urdu nahi, dabbe dikhte)
     return [_fix_script(h) if _bad_script(h) else h for h in hindi]
@@ -1002,8 +1083,10 @@ def _batch_wait(cfg):
 
 
 def _batch_worker():
+    pending = None
     while True:
-        first = _jobs.get()
+        first = pending or _jobs.get()
+        pending = None
         batch = [first]
         cfg = load_config()
         max_pages = max(1, int(cfg.get("batch_pages", 6)))
@@ -1017,16 +1100,43 @@ def _batch_worker():
             except _queue.Empty:
                 break
             if (j["lang"] == first["lang"] and j["fast"] == first["fast"]
-                    and series_key(j["url"]) == series_key(first["url"])):
+                    and series_key(j["url"]) == series_key(first["url"])
+                    and chapter_key(j["url"]) == chapter_key(first["url"])
+                    and sum(len(item["groups"]) for item in batch) + len(j["groups"]) <= 45):
                 batch.append(j)
             else:
-                _jobs.put(j)  # dusri series: agle batch mein
+                pending = j
                 break
-        # ek request mein bahut zyada bubbles na hon
-        while len(batch) > 1 and sum(len(j["groups"]) for j in batch) > 45:
-            _jobs.put(batch.pop())
-        # har batch alag thread mein: kai pages ki AI request ek saath chalti hai
-        _pool.submit(_run_batch, batch)
+        _schedule_batch(batch)
+
+
+_queues = {}
+_queues_lock = threading.Lock()
+
+
+def _schedule_batch(batch):
+    # Keep provider calls in arrival order within a chapter. Other chapters
+    # can still translate concurrently without waiting on a worker thread.
+    from collections import deque
+    url = batch[0]["url"]
+    key = (series_key(url), chapter_key(url))
+    with _queues_lock:
+        if key in _queues:
+            _queues[key].append(batch)
+            return
+        _queues[key] = deque()
+    _pool.submit(_ordered_batch, key, batch)
+
+
+def _ordered_batch(key, batch):
+    try:
+        _run_batch(batch)
+    finally:
+        with _queues_lock:
+            if _queues[key]:
+                _pool.submit(_ordered_batch, key, _queues[key].popleft())
+            else:
+                del _queues[key]
 
 
 def _run_batch(batch):

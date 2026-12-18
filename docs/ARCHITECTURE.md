@@ -1,4 +1,4 @@
-# Manga Translator architecture · v2.10.1
+# Manga Translator architecture · v2.11.0
 
 [English guide](../README.md) · [Hinglish guide](../README.hinglish.md) · [Cache tests](../tests/test_cache.py)
 
@@ -93,6 +93,8 @@ In Auto mode the server remembers a series language after two matching votes fro
 
 The renderer uses masks and manga-tuned LaMa for artwork. It fits text to bubble geometry and attempts to preserve colour, rotation, blur and chat usernames. A narrow bubble or noisy OCR can still produce poor line breaks. The browser receives a base64 PNG, even when the stored response is compressed.
 
+On stitched pages, the server groups the full image before selecting bubbles by centre. Only bubbles belonging to the current strip go through English crop OCR. The crop still includes neighbouring pixels. PaddleOCR uses a lookup table to normalize BGR bytes and passes contiguous tensors to ONNX. GPU detection holds the shared DirectML lock. CPU line recognition releases it so another page can use the GPU for inpainting.
+
 ## 4. Webtoon strips and split bubbles
 
 Many sites cut one long webtoon into several images. A speech bubble can then be split in two, and each half alone is unreadable. The extension finds images stacked directly above and below (width within 15%, at least half the current width overlapping horizontally, gap greater than −5 px and under 40 px) and sends them along.
@@ -112,16 +114,26 @@ flowchart LR
     end
 
     B --> S1
-    S6 --> R["content.js pastes each patch<br/>onto A or C, only inside<br/>that bubble's box"]
+    S6 --> R["content.js pastes each patch<br/>onto A or C, only where pixels changed"]
 ```
 
-The browser collects up to four loaded HTTP(S) images on each side, stopping once their scaled heights reach 500 px. The server uses up to 500 px of context per side. A stitched page with no owned bubbles can still return an image so the browser can apply patches.
+The browser collects up to four loaded HTTP(S) images on each side, stopping once their scaled heights reach 500 px. The first pass uses up to 500 px per side. If a box crosses the join and reaches within 16 px of the outer crop edge, the detector can retry once with up to 1,000 px on affected sides using already supplied images. It accepts extensions with matching labels and overlapping geometry. Missing neighbours and missed initial detections cannot be recovered this way. A stitched page with no owned bubbles can still return an image so the browser can apply patches.
 
-Every bubble is owned by exactly one image (the one holding its centre), so it is translated once and never drawn twice. Patches can arrive before or after the neighbour itself is translated; `content.js` keeps them and redraws the neighbour whenever either side changes. Thin strips between pages (40 px and up) are translated too, because a bubble can sit right on them.
+Each strip uses the detected centre to decide which bubbles to translate. Different detections on adjacent strips can still disagree. Patches can arrive before or after the neighbour itself is translated; `content.js` keeps them and redraws the neighbour whenever either side changes. Thin strips between pages (40 px and up) are translated too, because a bubble can sit right on them.
+
+For English artwork outside bubbles, eight standalone sound words have a Hindi fallback when the provider returns blank or repeats the source. Existing Hindi is preserved.
+
+### Hindi lettering
+
+The renderer tries balanced lines first. For masked bubbles it can also distribute whole words across shorter outer lines and a wider middle. This extra search covers 3–9 lines and up to 40 words. Each candidate must fit the shaped glyph bounds, including strokes, inside a continuous span of the mask for the full height of each line. Small vertical adjustments help avoid irregular edges. Measurements are reused within each font size. If the minimum size fails, the renderer can scale a complete shaped block.
 
 ## 5. Translation providers
 
-`server/llm.py` batches jobs that share a series key, source language and Fast mode. Defaults are six pages and a 0.6-second collection window. The browser worker count and the model batch size are independent.
+`server/llm.py` batches jobs that share a series, chapter, source language and Fast mode. Defaults are six pages and a 0.6-second collection window. Each chapter runs batches in server queue order. Different chapters can run concurrently. Queue order can differ from reading order when OCR finishes out of order.
+
+The server shares character names and gender across a series. It stores the last eight dialogue pairs, a short summary and up to 20 speaker-to-listener forms of address for each of the 12 most recently updated chapters. The chapter key hashes the URL path and selected chapter query fields. Sites with opaque routing or per-page paths may need site-specific matching.
+
+When the URL has an explicit integer chapter or episode number, the prompt can use the preceding chapter's saved summary and forms of address. Recent dialogue stays within its own chapter. The server writes memory to a temporary file before replacing `memory.json`. Older series records retain names and gender. Existing cached images bypass prompt generation.
 
 ```mermaid
 flowchart TD
@@ -179,7 +191,7 @@ A Gemini key may be temporarily unavailable while another key remains usable. Th
 | Legacy | MD5 of original bytes with the same language, version and context suffix | Reads older JSON pages after a pixel miss |
 | In progress | Content key | Concurrent ordinary requests can await one translation |
 
-The server keeps 20 recent **entries**, including URL aliases. Cache format `v9` is independent of app version `2.10.1`. New `p_*.json.gz` files contain gzip-compressed JSON. URL records and legacy pages use plain JSON. Successful backup, local and NLLB pages are eligible. A detector-confirmed empty standalone page stores a small no_text marker. Neighbour context overrides that marker so split bubbles can still be drawn. Errors and `skip` results are excluded.
+The server keeps 20 recent **entries**, including URL aliases. Cache format `v9` is independent of app version `2.11.0`. New `p_*.json.gz` files contain gzip-compressed JSON. URL records and legacy pages use plain JSON. Successful backup, local and NLLB pages are eligible. A detector-confirmed empty standalone page stores a small no_text marker. Neighbour context overrides that marker so split bubbles can still be drawn. Errors and `skip` results are excluded.
 
 Writes use a temporary file in the cache directory followed by atomic replacement. A permission error triggers up to three retries after 50, 200 and 500 ms. If the page write still fails, `save_failed` marks that response and a URL record can hold a full fallback copy. Disk failure can still prevent persistence. Check `server.log` for `[cache] save fail`.
 
@@ -195,7 +207,7 @@ There is no automatic disk eviction. Existing pages stay in their original forma
 | `server/server.py` | FastAPI app: `/translate`, `/health`, `/config`, `/setup`; request validation and local setup |
 | `server/translator.py` | The translation pipeline, stitching, ownership, caches |
 | `server/ocr_windows.py` | Windows 11 OCR |
-| `server/paddle_ocr.py` | PaddleOCR v5 (ONNX) for Korean and Chinese |
+| `server/paddle_ocr.py` | PaddleOCR detection and CPU recognition for Korean, Chinese and English bubble crops |
 | `server/mangaocr.py` | manga-ocr (ONNX) for Japanese |
 | `server/detector.py` | RT-DETR-v2 bubble and text detector (ONNX, DirectML GPU) |
 | `server/inpaint.py` | Manga-tuned LaMa inpainting (ONNX) and text masks |

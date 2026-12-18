@@ -180,6 +180,36 @@ def _slot(area, y, height, width, center):
                default=(0, 0))
 
 
+def _oval_lines(draw, words, font, count, lengths):
+    """Distribute whole words across short ends and a wider middle."""
+    if not 3 <= count <= min(9, len(words)) or len(words) > 40:
+        return None
+    def advance(s):
+        if s not in lengths:
+            lengths[s] = draw.textlength(s, font=font)
+        return lengths[s]
+    space = advance(" ")
+    widths = [0]
+    for word in words:
+        widths.append(widths[-1] + advance(word) + space)
+    weights = [1 - .38 * ((2 * i / (count - 1)) - 1) ** 2 for i in range(count)]
+    unit = (widths[-1] - count * space) / sum(weights)
+    # A break cannot split a Devanagari cluster. Exact shaped ink is checked
+    # separately against the mask after choosing the word boundaries.
+    states = {0: (0, ())}
+    for row, weight in enumerate(weights):
+        following = {}
+        for start, (cost, lines) in states.items():
+            for end in range(start + 1, len(words) - (count - row - 1) + 1):
+                width = widths[end] - widths[start] - space
+                score = cost + (width / weight - unit) ** 2
+                if end not in following or score < following[end][0]:
+                    following[end] = score, lines + (end,)
+        states = following
+    breaks = states[len(words)][1]
+    return tuple(" ".join(words[a:b]) for a, b in zip((0,) + breaks, breaks))
+
+
 def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False):
     """Fit actual shaped glyphs, including vowel marks and strokes."""
     from PIL import Image
@@ -201,27 +231,58 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False):
         gap = max(1, size // 10)
         tried = set()
         lengths = {}
-        for factor in ((1,) if area is None else (1, .84, .68, .52, .38)):
-            lines = tuple(balanced_wrap(draw, text, font, max(1, width * factor - 2 * stroke), lengths))
+        bounds = {}
+        slots = {}
+
+        def measure(line):
+            if line not in bounds:
+                bounds[line] = draw.textbbox((0, 0), line, font=font, stroke_width=stroke)
+            return bounds[line]
+
+        def choices():
+            counts = set()
+            for factor in ((1,) if area is None else (1, .84, .68, .52, .38)):
+                lines = tuple(balanced_wrap(draw, text, font, max(1, width * factor - 2 * stroke), lengths))
+                yield lines
+                if area is None:
+                    continue
+                words = " ".join(lines).split()
+                for count in (len(lines), len(lines) + 1):
+                    if count in counts or count * size * .8 > h:
+                        continue
+                    counts.add(count)
+                    oval = _oval_lines(draw, words, font, count, lengths)
+                    if oval:
+                        yield oval
+
+        for lines in choices():
             if lines in tried:
                 continue
             tried.add(lines)
-            boxes = [draw.textbbox((0, 0), line, font=font, stroke_width=stroke) for line in lines]
+            boxes = [measure(line) for line in lines]
             total = sum(b - t for _, t, _, b in boxes) + gap * (len(lines) - 1)
             if total > h:
                 continue
-            y = min(h - total, max(0, round(cy - total / 2)))
-            pos = []
-            for left, top, right, bottom in boxes:
-                bh, bw = bottom - top, right - left
-                a, b = _slot(area, y, bh, w, cx)
-                if bw > b - a:
-                    break
-                x = min(b - bw, max(a, round(cx - bw / 2)))
-                pos.append((int(ox + x - left), int(oy + y - top)))
-                y += bh + gap
-            else:
-                return font, stroke, lines, pos
+            mid = min(h - total, max(0, round(cy - total / 2)))
+            step = min(size // 3, (h - total) // 2)
+            offsets = (0, -step, step) if area is not None and step else (0,)
+            for offset in offsets:
+                y = mid + offset
+                if y < 0 or y + total > h:
+                    continue
+                pos = []
+                for left, top, right, bottom in boxes:
+                    bh, bw = bottom - top, right - left
+                    if (y, bh) not in slots:
+                        slots[y, bh] = _slot(area, y, bh, w, cx)
+                    a, b = slots[y, bh]
+                    if bw > b - a:
+                        break
+                    x = min(b - bw, max(a, round(cx - bw / 2)))
+                    pos.append((int(ox + x - left), int(oy + y - top)))
+                    y += bh + gap
+                else:
+                    return font, stroke, lines, pos
         return None
 
     best = None
@@ -278,6 +339,7 @@ def draw_in_mask(draw, text, mask, ox, oy, fg, bg, thickness, tbox=None):
     pad = int(max(3, min(6, min(hh, ww) / 20)))
     # kinare par 0 ki patti: warna erode/distance transform mask ke kinare ko bubble ka andar samajhte hain
     P = pad + 2
+    mask = (mask != 0).astype(np.uint8)
     padded = np.pad(mask, P)
     inner = cv2.erode(padded, np.ones((3, 3), np.uint8), iterations=pad)[P:-P, P:-P]
     if tbox is not None and tbox[2] > tbox[0]:

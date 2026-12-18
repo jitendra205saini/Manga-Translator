@@ -113,8 +113,10 @@ def _dedup(dets):
 
 def _detect_one(img, threshold=0.3):
     W, H = img.size
-    x = np.asarray(img.convert("RGB").resize((SIZE, SIZE)), dtype=np.float32) / 255.0
-    x = x.transpose(2, 0, 1)[None]
+    rgb = img if img.mode == "RGB" else img.convert("RGB")
+    x = np.asarray(rgb.resize((SIZE, SIZE)), dtype=np.float32)
+    x /= 255.0
+    x = np.ascontiguousarray(x.transpose(2, 0, 1)[None])
     feed = {"images": x, "orig_target_sizes": np.array([[W, H]], dtype=np.int64)}
     with _lock:
         labels, boxes, scores = _run(feed)
