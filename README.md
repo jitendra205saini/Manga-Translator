@@ -26,58 +26,55 @@ Japanese · Korean · Chinese · English → हिन्दी
 
 ---
 
-<div align="center">
+## See the translations side by side
 
-### English to Hindi · Actual translation
+### 1. Sound effects outside speech bubbles
 
-| English input | Hindi output |
+| English | Hindi |
 |---|---|
-| [<img src="docs/translation-en.jpg" width="420" alt="English manga page with dialogue about the Doll Festival">](docs/translation-en.jpg) | [<img src="docs/translation-hi.jpg" width="420" alt="Hindi output with the dialogue हम डॉल फेस्टिवल में ऐसे ही नहीं आए हैं।">](docs/translation-hi.jpg) |
+| [![BOOM, SPLASH, THUD](docs/sfx-en.png)](docs/sfx-en.png) | [![धड़ाम, छपाक, धप्प](docs/sfx-hi.png)](docs/sfx-hi.png) |
 
-*Saved output from Manga Translator. Click either image to view it at full size.*
+These samples use the app’s sound-effect fallback and lettering engine. When a supported English sound comes back untranslated, the renderer can give it a short Hindi sound and a contrasting outline.
 
-</div>
+### 2. One bubble cut across two images
 
-## Translation fixes in pictures
-
-### 1. Hindi text looked too small in oval bubbles
-
-The top row shows the previous renderer. The bottom row gives the middle lines more room. In the centre example, the same sentence fits at 28 px instead of 24 px.
-
-![Three Hindi dialogues in oval bubbles, previous layout above and new layout below](docs/oval-fitting.png)
-
-### 2. A bubble was cut between two images
-
-<details>
-<summary>Open the saved webtoon input and Hindi output (long images)</summary>
-
-Look just below the ship. The command “FIRE THE CROSSBOW NOW!!!” straddles the white gap and the next panel. Compare the Hindi lettering in the same bubble. Some stylised effects below it remain in the original script.
-
-| English input | Hindi output |
+| English | Hindi |
 |---|---|
-| [![Original webtoon strip](docs/webtoon-en.jpg)](docs/webtoon-en.jpg) | [![Translated webtoon strip](docs/webtoon-hi.jpg)](docs/webtoon-hi.jpg) |
+| [![COOKED THIS crosses the red cut](docs/webtoon_before.png)](docs/webtoon_before.png) | [![रुको... ये तुमने बनाया है? मेरे लिए?](docs/webtoon_after.png)](docs/webtoon_after.png) |
 
-</details>
+The red line marks the cut in this demo. The reader joins both strips to read the question, then draws the Hindi back across the two images.
 
-The shorter demo marks the exact image boundary in red.
+### 3. Difficult English in everyday Hindi
 
-| English input | Hindi output |
+| English | Hindi |
 |---|---|
-| <img src="docs/webtoon_before.png" width="420" alt="English bubble crossing the red cut"> | <img src="docs/webtoon_after.png" width="420" alt="Hindi dialogue on both sides of the cut"> |
+| [![I dare not and a longer line about feeding a country](docs/dialogue-en.png)](docs/dialogue-en.png) | [![मेरी हिम्मत नहीं और पूरे देश का पेट भरने वाला संवाद](docs/dialogue-hi.png)](docs/dialogue-hi.png) |
 
-### 3. Sound effects lost their colour
+Two saved translations shown in sample bubbles. Notice how “feed the country” becomes **पूरे देश का पेट भरना**.
 
-This rendering test compares black and red lettering for **धड़ाम!** on the bottom row. The white outline keeps the sound effect distinct from the background.
+### 4. A full page from a translation run
 
-![Hindi lettering test with black and red sound effects](docs/lettering-qa.png)
-
-### 4. Hindi verbs need to match the speaker
-
-| Before | After |
+| English | Hindi |
 |---|---|
-| <img src="docs/demo_before.png" width="420"> | <img src="docs/demo_after.png" width="420"> |
+| [![There’s a reason we came to the Doll Festival](docs/translation-en.jpg)](docs/translation-en.jpg) | [![हम डॉल फेस्टिवल में ऐसे ही नहीं आए हैं।](docs/translation-hi.jpg)](docs/translation-hi.jpg) |
 
-*Demo page made for this README. The speaker on the left is a girl ("थक गई"), on the right a boy ("छोड़ दूंगा").*
+In the middle panel, “There’s a reason” becomes **ऐसे ही नहीं आए हैं**. Select either page to enlarge it.
+
+### 5. Fitting long lines inside oval bubbles
+
+![Hindi lettering before and after](docs/oval-fitting.png)
+
+Previous layout above, updated layout below. The centre example fits at 28 px instead of 24 px.
+
+### 6. Matching Hindi verbs to the speaker
+
+| English | Hindi |
+|---|---|
+| [![Two speakers in a demo scene](docs/demo_before.png)](docs/demo_before.png) | [![थक गई and छोड़ दूंगा](docs/demo_after.png)](docs/demo_after.png) |
+
+In this demo, the girl says **थक गई** and the boy says **छोड़ दूंगा**.
+
+[Full webtoon input](docs/webtoon-en.jpg) · [Hindi output](docs/webtoon-hi.jpg)
 
 ## Overview
 

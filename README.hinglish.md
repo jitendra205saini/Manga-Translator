@@ -26,59 +26,55 @@ Japanese · Korean · Chinese · English → हिन्दी
 
 ---
 
-<div align="center">
+## Pehle aur baad mein farq dekho
 
-### English se Hindi · Asli translation
+### 1. Bubble ke bahar likhe sound effects
 
-| Original English | Hindi translation |
+| Pehle · English | Baad mein · Hindi |
 |---|---|
-| [<img src="docs/translation-en.jpg" width="420" alt="Doll Festival ke baare mein English dialogue wala manga page">](docs/translation-en.jpg) | [<img src="docs/translation-hi.jpg" width="420" alt="Hindi dialogue वाला page — हम डॉल फेस्टिवल में ऐसे ही नहीं आए हैं।">](docs/translation-hi.jpg) |
+| [![BOOM, SPLASH, THUD](docs/sfx-en.png)](docs/sfx-en.png) | [![धड़ाम, छपाक, धप्प](docs/sfx-hi.png)](docs/sfx-hi.png) |
 
-*Ye Manga Translator ka saved output hai. Full size mein dekhne ke liye kisi bhi image par click karo.*
+Ye samples app ke SFX fallback aur renderer se bane hain. Agar supported sound English mein hi reh jaaye, toh app uski Hindi awaaz ko outline ke saath likh sakta hai.
 
-</div>
+### 2. Aadha bubble ek image mein, aadha agli mein
 
-## Translation ki problems aur unke fixes
-
-### 1. Oval bubble mein Hindi bahut chhoti dikh rahi thi
-
-Upar purana layout hai aur neeche naya. Ab beech ki lines ko zyada jagah milti hai. Beech wale example mein wahi dialogue 24 px se badhkar 28 px mein fit hua.
-
-![Teen Hindi dialogues ka purana aur naya layout](docs/oval-fitting.png)
-
-### 2. Do images ke beech bubble kat raha tha
-
-<details>
-<summary>Asli webtoon aur Hindi output dekho (lambi images)</summary>
-
-Ship ke neeche “FIRE THE CROSSBOW NOW!!!” wala bubble dekho. Uska aadha hissa safed gap mein hai aur baaki agle panel mein. Hindi output mein bhi usi bubble ko dekho. Neeche kuch stylised SFX abhi original script mein hain.
-
-| Original English | Hindi translation |
+| Pehle · English | Baad mein · Hindi |
 |---|---|
-| [![Original webtoon strip](docs/webtoon-en.jpg)](docs/webtoon-en.jpg) | [![Hindi webtoon strip](docs/webtoon-hi.jpg)](docs/webtoon-hi.jpg) |
+| [![COOKED THIS crosses the red cut](docs/webtoon_before.png)](docs/webtoon_before.png) | [![रुको... ये तुमने बनाया है? मेरे लिए?](docs/webtoon_after.png)](docs/webtoon_after.png) |
 
-</details>
+Demo mein laal line par **COOKED THIS?** kat raha hai. App dono images jodkar sawaal padhta hai, phir Hindi dono hisson par lagata hai.
 
-Is chhote demo mein laal line dikhati hai ki image kahan se kati thi.
+### 3. Mushkil English se bolchaal ki Hindi
 
-| Original English | Hindi translation |
+| Pehle · English | Baad mein · Hindi |
 |---|---|
-| <img src="docs/webtoon_before.png" width="420" alt="Laal line par kata English bubble"> | <img src="docs/webtoon_after.png" width="420" alt="Cut ke dono taraf Hindi dialogue"> |
+| [![I dare not and a longer line about feeding a country](docs/dialogue-en.png)](docs/dialogue-en.png) | [![मेरी हिम्मत नहीं और पूरे देश का पेट भरने वाला संवाद](docs/dialogue-hi.png)](docs/dialogue-hi.png) |
 
-### 3. Sound effect ka rang badal jaata tha
+Ye do saved translations sample bubbles mein dikhaye hain. Dekho kaise “feed the country” ka matlab **पूरे देश का पेट भरना** bana.
 
-Is rendering test mein neeche **धड़ाम!** ko kaale aur laal rang mein dekho. Safed outline se text background par saaf dikhta hai.
+### 4. Actual manga page ka Hindi output
 
-![Kaale aur laal rang mein Hindi sound effect ka test](docs/lettering-qa.png)
-
-### 4. Bolne wale ke hisaab se Hindi verb badalna
-
-| Pehle | Baad mein |
+| Pehle · English | Baad mein · Hindi |
 |---|---|
-| <img src="docs/demo_before.png" width="420"> | <img src="docs/demo_after.png" width="420"> |
+| [![There’s a reason we came to the Doll Festival](docs/translation-en.jpg)](docs/translation-en.jpg) | [![हम डॉल फेस्टिवल में ऐसे ही नहीं आए हैं।](docs/translation-hi.jpg)](docs/translation-hi.jpg) |
 
-*Ye demo page README ke liye banaya gaya hai. Left mein ladki bol rahi hai ("थक गई"), right mein ladka ("छोड़ दूंगा").*
+Beech wale panel mein “There’s a reason” ko **ऐसे ही नहीं आए हैं** likha hai. Full size ke liye image par click karo.
 
+### 5. Oval bubble mein lamba dialogue fit karna
+
+![Hindi lettering before and after](docs/oval-fitting.png)
+
+Upar purana layout aur neeche naya hai. Beech mein wahi dialogue 24 px se badhkar 28 px mein fit hua.
+
+### 6. Bolne wale ke hisaab se Hindi verb
+
+| Pehle · English | Baad mein · Hindi |
+|---|---|
+| [![Two speakers in a demo scene](docs/demo_before.png)](docs/demo_before.png) | [![थक गई and छोड़ दूंगा](docs/demo_after.png)](docs/demo_after.png) |
+
+Is demo mein ladki **थक गई** aur ladka **छोड़ दूंगा** bolta hai.
+
+[Poori English strip](docs/webtoon-en.jpg) · [Hindi output](docs/webtoon-hi.jpg)
 
 ## Overview
 
