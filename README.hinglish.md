@@ -28,13 +28,15 @@ Japanese · Korean · Chinese · English → हिन्दी
 
 ## Pehle aur baad mein farq dekho
 
-### 1. Bubble ke bahar likhe sound effects
+### 1. Asli webtoon mein sound effects
 
-| Pehle · English | Baad mein · Hindi |
+Orange baalon wale character ko dekho. Strip ke beech mein tirchha likha **UGH AH!** Hindi mein **उफ़ आह!** bana. Neeche **UGH AH....** ki jagah **आह!** dikhega. Pehli chot ke paas laal rang mein likha bada SFX abhi translate nahi hua.
+
+| Poori original strip | Saved Hindi output |
 |---|---|
-| [![BOOM, SPLASH, THUD](docs/sfx-en.png)](docs/sfx-en.png) | [![धड़ाम, छपाक, धप्प](docs/sfx-hi.png)](docs/sfx-hi.png) |
+| [![Original scene mein do baar UGH AH](docs/real-sfx-in.jpg)](docs/real-sfx-in.jpg) | [![Usi scene mein उफ़ आह! aur आह!](docs/real-sfx-out.jpg)](docs/real-sfx-out.jpg) |
 
-Ye samples app ke SFX fallback aur renderer se bane hain. Agar supported sound English mein hi reh jaaye, toh app uski Hindi awaaz ko outline ke saath likh sakta hai.
+Dono strips bina crop kiye lagayi hain. Full size mein padhne ke liye image par click karo.
 
 ### 2. Aadha bubble ek image mein, aadha agli mein
 

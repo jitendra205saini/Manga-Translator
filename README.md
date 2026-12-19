@@ -28,13 +28,15 @@ Japanese · Korean · Chinese · English → हिन्दी
 
 ## See the translations side by side
 
-### 1. Sound effects outside speech bubbles
+### 1. Sound effects in a real webtoon
 
-| English | Hindi |
+Follow the orange-haired character. Halfway down, the tilted **UGH AH!** becomes **उफ़ आह!**. Near the bottom, **UGH AH....** becomes **आह!**. The large red impact lettering beside the first hit remains untranslated.
+
+| Full original strip | Saved Hindi output |
 |---|---|
-| [![BOOM, SPLASH, THUD](docs/sfx-en.png)](docs/sfx-en.png) | [![धड़ाम, छपाक, धप्प](docs/sfx-hi.png)](docs/sfx-hi.png) |
+| [![Original action scene with two cries of pain](docs/real-sfx-in.jpg)](docs/real-sfx-in.jpg) | [![Same scene with Hindi reactions उफ़ आह! and आह!](docs/real-sfx-out.jpg)](docs/real-sfx-out.jpg) |
 
-These samples use the app’s sound-effect fallback and lettering engine. When a supported English sound comes back untranslated, the renderer can give it a short Hindi sound and a contrasting outline.
+Both images are uncropped. Click either strip to read it at full size.
 
 ### 2. One bubble cut across two images
 
