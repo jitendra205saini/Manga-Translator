@@ -2,7 +2,6 @@
 # Pehli pasand: ogkalu/lama-manga-onnx-dynamic (manga / anime par fine-tune, kisi bhi size par, Apache-2.0).
 # Purane install: Carve/LaMa-ONNX (512x512 fixed). DirectML par nahi chalta, isliye CPU.
 import os
-import threading
 
 import cv2
 import numpy as np
@@ -161,10 +160,14 @@ def letter_mask(arr, box, grow=3):
     out = np.zeros_like(gray, dtype=np.uint8)
     for m in ((gray < 90).astype(np.uint8), (gray > 200).astype(np.uint8)):
         n, labels, stats, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
-        for i in range(1, n):
-            cx, cy, cw, ch, area = stats[i]
-            short = min(w, h)
-            if ch < 0.45 * h and cw < 0.45 * w and max(cw, ch) < 0.6 * short + 40 and area > 15                     and area > 0.2 * cw * ch:
-                out[labels == i] = 1
+        if n < 2:
+            continue
+        # Classify each component once, then look up all pixels in one pass.
+        cw, ch, area = stats[:, 2:].T
+        keep = ((ch < 0.45 * h) & (cw < 0.45 * w)
+                & (np.maximum(cw, ch) < 0.6 * min(w, h) + 40)
+                & (area > 15) & (area > 0.2 * cw * ch))
+        keep[0] = False
+        out |= keep[labels]
     out = cv2.dilate(out, np.ones((3, 3), np.uint8), iterations=grow)
     return out

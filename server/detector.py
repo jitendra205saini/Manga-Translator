@@ -1,7 +1,6 @@
 # ML text/bubble detector: ogkalu/comic-text-and-bubble-detector (RT-DETR-v2, Apache-2.0, ONNX)
 # Classes: 0 = bubble, 1 = text_bubble (text inside a bubble), 2 = text_free (text on artwork / SFX)
 import os
-import threading
 
 import numpy as np
 

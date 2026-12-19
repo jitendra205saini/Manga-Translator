@@ -30,11 +30,6 @@
   let io = null;
   let mo = null;
 
-  const inView = (img) => {
-    const r = img.getBoundingClientRect();
-    return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
-  };
-
   // lazy-load wali sites: asli URL data-src jaise attribute mein hota hai, image abhi load nahi hui
   const LAZY = ["data-src", "data-lazy-src", "data-original", "data-url"];
   function lazySrc(img) {

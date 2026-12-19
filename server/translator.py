@@ -747,11 +747,7 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
         if L == SEAM_CTX or R == SEAM_CTX:
             stitched, dets = await asyncio.to_thread(_expand_seam, page, stitched, dets, prev_raws, next_raws)
             img, L, R, n_prev, n_next = stitched
-    own_text = [d for d in dets if d["label"] != "bubble"
-                and L <= (d["box"][1] + d["box"][3]) / 2 < L + own_h]
-    own_bubble = any(d["label"] == "bubble" and L <= (d["box"][1] + d["box"][3]) / 2 < L + own_h
-                     for d in dets)
-    if not own_text and not own_bubble:
+    if not any(L <= (d["box"][1] + d["box"][3]) / 2 < L + own_h for d in dets):
         print(f"[translate] {img.size} koi text nahi: chhoda ({time.time() - t0:.1f}s)")
         if L or R:  # padosi ka kata bubble is par chipkana pad sakta hai: asli image lautao
             return {"image": await asyncio.to_thread(_encode_strip, img, L, own_h), "lang": "", "bubbles": 0, "provider": "none"}
@@ -792,8 +788,6 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
             except Exception as e:
                 print("[paddle] fail, Windows OCR wala text:", e)
         t_ocr = time.time() - t_ocr
-        if not detector.available():
-            raise RuntimeError("Bubble detector model nahi mila. Installer / SETUP.bat dobara chalao.")
         groups, lang = await asyncio.to_thread(ml_groups, img, lines, lang, dets, not fixed_lang)
         if lang in CJK_LANGS and lang_choice not in VALID_LANGS and _latin_heavy(groups):
             # English page galti se Japanese/Chinese maana gaya (manga-ocr ne moti English font ko

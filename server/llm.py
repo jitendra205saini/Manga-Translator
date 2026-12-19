@@ -644,7 +644,6 @@ def _gemini_one(cfg, key, nkeys, prompt, img_b64, deadline=None):
     models = sorted(models, key=lambda m: max(_km_rest.get((key, m), 0), _gemini_busy.get(m, 0)) > now)
     last = None
     tried = []
-    daily_hit = limited = 0  # kitne models par 429, unme se kitne din bhar wale
     # Gemini dheema ho to poora page na atke: kul 40s, phir Groq (extension 90s mein haar maanta hai)
     deadline = deadline or time.time() + GEMINI_BUDGET
     for model in models:
@@ -689,9 +688,7 @@ def _gemini_one(cfg, key, nkeys, prompt, img_b64, deadline=None):
                 continue
             last = f"{model}: limit"
             tried.append(last)
-            limited += 1
             if re.search(r"per ?day|PerDay|daily", r.text, re.I):
-                daily_hit += 1
                 _km_day[(key, model)] = time.time() + reset_in()
             else:
                 _km_rest[(key, model)] = time.time() + 60
@@ -805,7 +802,6 @@ def limit_wait():
     cfg = load_config()
     if PREFS.get("local"):
         return 0  # local AI ki koi limit nahi
-    now = time.time()
     waits = []
     for p in cfg["providers"]:
         if p in PROVIDERS and cfg.get(p, {}).get("api_key") and PREFS.get(p, True):

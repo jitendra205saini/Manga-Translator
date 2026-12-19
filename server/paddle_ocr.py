@@ -3,7 +3,6 @@
 # Return format Windows OCR jaisa: [{"text": str, "box": (x0, y0, x1, y1)}]
 import math
 import os
-import threading
 
 import cv2
 import numpy as np
@@ -106,7 +105,7 @@ def _rec_batch(sess, chars, crops):
         idx, conf = pred.argmax(2), pred.max(2)
         for row, cf in zip(idx, conf):
             txt, sc, prev = [], [], 0
-            for j, (t, p) in enumerate(zip(row, cf)):
+            for t, p in zip(row, cf):
                 if t != 0 and t != prev and t < len(chars):
                     txt.append(chars[t])
                     sc.append(p)

@@ -2,7 +2,6 @@
 # Torch / transformers ke bina, seedha onnxruntime. Khada (vertical) text, furigana, stylish font sab padhta hai.
 import os
 import re
-import threading
 
 import numpy as np
 

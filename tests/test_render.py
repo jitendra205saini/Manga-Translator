@@ -13,6 +13,19 @@ from PIL import Image, ImageDraw
 
 
 class Rendering(unittest.TestCase):
+    def test_letter_mask_preserves_art_and_finds_both_ink_colours(self):
+        import inpaint
+        pixels = np.full((100, 120, 3), 128, dtype=np.uint8)
+        pixels[5:9, 5:9] = 0
+        pixels[15:20, 40:44] = 255
+        pixels[30:33, 12:17] = 0  # exactly 15 pixels: below the ink threshold
+        pixels[50:95, 50:110] = 255  # artwork
+        expected = np.zeros((100, 120), dtype=np.uint8)
+        expected[5:9, 5:9] = 1
+        expected[15:20, 40:44] = 1
+        np.testing.assert_array_equal(
+            inpaint.letter_mask(pixels, (0, 0, 120, 100), grow=0), expected)
+
     def test_oval_wrap_uses_middle_and_preserves_words(self):
         draw = ImageDraw.Draw(Image.new("RGB", (200, 160)))
         words = ["क्षेत्र"] * 7

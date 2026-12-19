@@ -385,7 +385,7 @@ def _interior(arr, ebox, around=None):
     X0, Y0, X1, Y1 = min(X0, ebox[0]), min(Y0, ebox[1]), max(X1, ebox[2]), max(Y1, ebox[3])
     gray = cv2.cvtColor(arr[Y0:Y1, X0:X1], cv2.COLOR_RGB2GRAY)
     bright = (gray > 170).astype(np.uint8)
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(bright, connectivity=4)
+    n, labels = cv2.connectedComponents(bright, connectivity=4)
     ex0, ey0, ex1, ey1 = ebox
     inner = labels[ey0 - Y0:ey1 - Y0, ex0 - X0:ex1 - X0]
     if inner.size == 0 or n < 2:
@@ -437,7 +437,7 @@ def _bubble_shape(arr, bbox, bg):
         return None
     gray = cv2.cvtColor(bub, cv2.COLOR_RGB2GRAY).astype(np.int16)
     same = (np.abs(gray - int(luminance(bg))) < 45).astype(np.uint8)
-    n, lab, st, _ = cv2.connectedComponentsWithStats(same, connectivity=4)
+    n, lab = cv2.connectedComponents(same, connectivity=4)
     if n < 2:
         return None
     h, w = same.shape
@@ -611,7 +611,7 @@ def text_color(crop):
 
 
 def _text_pixels(crop):
-    """Kinaron se background, Otsu se text pixels (text_color jaisa). (bool mask, bg rang) ya None."""
+    """Return the foreground mask, or None for insufficient ink."""
     h, w = crop.shape[:2]
     bw = max(2, min(h, w) // 8)
     if h <= 2 * bw or w <= 2 * bw:
@@ -623,7 +623,7 @@ def _text_pixels(crop):
     d8 = np.clip(dist, 0, 255).astype(np.uint8)
     t, _ = cv2.threshold(d8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     sel = dist > max(float(t), 25.0)
-    return (sel, bg) if sel.sum() >= 30 else None
+    return sel if sel.sum() >= 30 else None
 
 
 def _rot(a, deg, interp=cv2.INTER_NEAREST):
@@ -641,10 +641,9 @@ def text_layout(orig, box, within=None):
     crop = orig[y0:y1, x0:x1]
     if crop.size == 0 or min(crop.shape[:2]) < 14:
         return 0, None
-    tp = _text_pixels(crop)
-    if tp is None:
+    sel = _text_pixels(crop)
+    if sel is None:
         return 0, None
-    sel, bg = tp
     if within is not None and within.shape == sel.shape and within.any():
         sel = sel & within  # bubble ke bahar (page ka safed kona) text nahi
         if sel.sum() < 30:
@@ -781,7 +780,7 @@ def render_ml(img, groups, texts, pre=None):
     layouts, tboxes = [], []
     H, W = orig.shape[:2]
     for (kind, ebox, mask, ox, oy, *_), text, g in zip(plans, texts, groups):
-        st, t = split_style(text or "")
+        _, t = split_style(text or "")
         lay = (0, None)
         tb = tuple(int(v) for v in (g.get("box") or ebox))
         tb = (max(0, tb[0]), max(0, tb[1]), min(W, tb[2]), min(H, tb[3]))
