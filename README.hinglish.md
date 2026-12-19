@@ -28,15 +28,15 @@ Japanese · Korean · Chinese · English → हिन्दी
 
 ## Pehle aur baad mein farq dekho
 
-### 1. Asli webtoon mein sound effects
+### 1. Asli panels mein awaaz aur action ka text
 
-Orange baalon wale character ko dekho. Strip ke beech mein tirchha likha **UGH AH!** Hindi mein **उफ़ आह!** bana. Neeche **UGH AH....** ki jagah **आह!** dikhega. Pehli chot ke paas laal rang mein likha bada SFX abhi translate nahi hua.
+Pehle do examples mein dard ki awaaz hai. Teesre mein HUG bubble ke bahar likha hai. Kuch stylised SFX abhi bhi translate nahi hote.
 
-| Poori original strip | Saved Hindi output |
+| Original | Hindi output |
 |---|---|
-| [![Original scene mein do baar UGH AH](docs/real-sfx-in.jpg)](docs/real-sfx-in.jpg) | [![Usi scene mein उफ़ आह! aur आह!](docs/real-sfx-out.jpg)](docs/real-sfx-out.jpg) |
-
-Dono strips bina crop kiye lagayi hain. Full size mein padhne ke liye image par click karo.
+| [![UGH AH!](docs/sfx-hit-in.png)](docs/sfx-hit-in.png) | [![उफ़ आह!](docs/sfx-hit-out.png)](docs/sfx-hit-out.png) |
+| [![UGH AH....](docs/sfx-cry-in.png)](docs/sfx-cry-in.png) | [![आह!](docs/sfx-cry-out.png)](docs/sfx-cry-out.png) |
+| [![HUG](docs/sfx-hug-in.png)](docs/sfx-hug-in.png) | [![कसकर गले लगाना](docs/sfx-hug-out.png)](docs/sfx-hug-out.png) |
 
 ### 2. Aadha bubble ek image mein, aadha agli mein
 

@@ -28,15 +28,15 @@ Japanese · Korean · Chinese · English → हिन्दी
 
 ## See the translations side by side
 
-### 1. Sound effects in a real webtoon
+### 1. Sound effects and action text in real panels
 
-Follow the orange-haired character. Halfway down, the tilted **UGH AH!** becomes **उफ़ आह!**. Near the bottom, **UGH AH....** becomes **आह!**. The large red impact lettering beside the first hit remains untranslated.
+These matching crops show two cries of pain and an action label outside a bubble. Some stylised impact lettering still goes untranslated.
 
-| Full original strip | Saved Hindi output |
+| Original | Hindi output |
 |---|---|
-| [![Original action scene with two cries of pain](docs/real-sfx-in.jpg)](docs/real-sfx-in.jpg) | [![Same scene with Hindi reactions उफ़ आह! and आह!](docs/real-sfx-out.jpg)](docs/real-sfx-out.jpg) |
-
-Both images are uncropped. Click either strip to read it at full size.
+| [![UGH AH!](docs/sfx-hit-in.png)](docs/sfx-hit-in.png) | [![उफ़ आह!](docs/sfx-hit-out.png)](docs/sfx-hit-out.png) |
+| [![UGH AH....](docs/sfx-cry-in.png)](docs/sfx-cry-in.png) | [![आह!](docs/sfx-cry-out.png)](docs/sfx-cry-out.png) |
+| [![HUG](docs/sfx-hug-in.png)](docs/sfx-hug-in.png) | [![कसकर गले लगाना](docs/sfx-hug-out.png)](docs/sfx-hug-out.png) |
 
 ### 2. One bubble cut across two images
 
