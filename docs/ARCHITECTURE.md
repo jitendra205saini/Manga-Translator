@@ -203,10 +203,13 @@ A Gemini key may be temporarily unavailable while another key remains usable. Th
 | `GET /config` and `POST /config` | Read masked settings or update configuration |
 | `POST /keys/test` | Check configured keys |
 | `POST /translate` | Probe, load or translate a page |
+| `POST /edit` | Load source and Hindi lines or save corrections for the current page revision |
 
 `/translate` accepts `url` as the original image identity, `page_url` for series context, `image` for base64 data or `src` for server download. `prev_images` and `next_images` carry neighbouring strips. `lang`, `fast`, `gemini`, `groq`, `local` and `backup` affect processing. A `cacheOnly` miss returns `{"cached": false}`. A normal `fresh` request bypasses saved lookups. Use the right-click action to replace an outdated result.
 
 ## 7. Cache keys and recovery
+
+The development editor stores source text, Hindi, style marks, geometry, a mask of changed pixels, original pixels under that mask and original stitched margins inside the compressed page record. This increases disk usage. The server removes this data from normal translation responses and the RAM cache. The extension sends the URL, language choice, revision and changed line indexes to the local server. A stale revision fails without writing. The renderer reconstructs the original, redraws locally, rebuilds split-bubble patches and atomically replaces the page record. URL aliases of that record share edits. Offline library snapshots are independent. Explicit retranslation, a changed page key or clearing the cache can supersede a correction.
 
 Before decoding, the server groups concurrent requests by the SHA-256 digest of the input bytes and the existing language, version and neighbour suffix. Each caller still saves its own URL reference. Cancelling a waiter leaves shared work running. Manual retranslation bypasses this grouping.
 

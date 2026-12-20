@@ -50,10 +50,10 @@
     }
     processed.add(src);
   }
-  function remember(url, hindi) {
+  function remember(url, hindi, revision) {
     if (!/^https?:/.test(url)) return;
     recent.delete(url);
-    recent.set(url, hindi);
+    recent.set(url, {hindi, revision});
     if (recent.size > 40) recent.delete(recent.keys().next().value);
   }
   let showOriginal = false;    // Alt+O: original / Hindi ke beech badlo
@@ -167,7 +167,7 @@
       o.tok = (o.tok || 0) + 1;
       o.patchFailed = false;
       o.hindi = o.base;
-      if (!o.recheck) remember(o.url, o.base);
+      if (!o.recheck) remember(o.url, o.base, o.revision);
       for (const a in o.lazyAttrs || {}) t.setAttribute(a, o.base);
       if (!showOriginal) t.src = o.base;
     }
@@ -177,6 +177,7 @@
   let edgeJob = null;
 
   function recordEdges(o, res, prev, next) {
+    if (res?.revision) o.revision = res.revision;
     o.missing = res?.missing_edges || [];
     o.recheck = !!(o.missing.length || res?.spill?.length);
     o.deferred = res?.spill?.some(sp => {
@@ -221,7 +222,7 @@
         o.hindi = o.base = "data:image/png;base64," + res.image;
         recordEdges(o, res, prev, next);
         o.edgeAttempts = 0;
-        if (!o.recheck) remember(o.url, o.base);
+        if (!o.recheck) remember(o.url, o.base, o.revision);
         for (const a in o.lazyAttrs) img.setAttribute(a, o.base);
         if (!showOriginal) img.src = o.base;
         addSpills(res, img, prev, next);
@@ -269,7 +270,7 @@
       }
       if (tok !== o.tok || originals.get(t) !== o) return;
       o.hindi = c.toDataURL("image/png");
-      if (!o.recheck) remember(o.url, o.hindi);
+      if (!o.recheck) remember(o.url, o.hindi, o.revision);
       for (const a in o.lazyAttrs || {}) t.setAttribute(a, o.hindi);
       if (!showOriginal) t.src = o.hindi;
       o.patchFailed = false;
@@ -650,10 +651,10 @@
           s.removeAttribute("srcset");
         });
         img.dataset.mtDone = "1";
-        const hindi = saved || "data:image/png;base64," + res.image;
+        const hindi = saved?.hindi || "data:image/png;base64," + res.image;
         trackPage(src);
-        recordEdges(originals.get(img), res, prev, next);
-        if (!originals.get(img).recheck) remember(src, hindi);
+        recordEdges(originals.get(img), saved || res, prev, next);
+        if (!originals.get(img).recheck) remember(src, hindi, originals.get(img).revision);
         originals.get(img).hindi = hindi;
         originals.get(img).base = hindi;
         // site ka lazy-loader baad mein original wapas na laga de
@@ -767,6 +768,7 @@
   }
 
   function stop() {
+    editor?.close();
     if (io) io.disconnect();
     if (mo) mo.disconnect();
     io = mo = null;
@@ -837,7 +839,104 @@
     library.message = "Saved " + result.count + " pages on this PC.";
   }
 
+  function applyEdit(img, o, result) {
+    recent.delete(o.url);
+    if (!on || !img.isConnected || originals.get(img) !== o) return;
+    const prev = stack(img, -1), next = stack(img, 1);
+    o.tok = (o.tok || 0) + 1;
+    o.hindi = o.base = "data:image/png;base64," + result.image;
+    recordEdges(o, result, prev, next);
+    if (!o.recheck) remember(o.url, o.base, o.revision);
+    for (const a in o.lazyAttrs) img.setAttribute(a, o.base);
+    if (!showOriginal) img.src = o.base;
+    addSpills(result, img, prev, next);
+    compose(img);
+  }
+
+  let editor = null;
+  async function editPage(src) {
+    if (editor) return;
+    const img = [...originals.keys()].find(i => i.isConnected && (i.src === src || i.currentSrc === src));
+    const o = originals.get(img);
+    const host = document.createElement("div");
+    const root = host.attachShadow({mode:"closed"});
+    root.innerHTML = `<style>
+      dialog{width:min(460px,88vw);border:0;border-radius:16px;padding:0;background:#fff;color:#192335;
+        font:15px/1.5 system-ui;box-shadow:0 16px 70px #0004;color-scheme:light}
+      dialog::backdrop{background:#08112599}header,footer{padding:16px 20px}
+      header{font-size:19px;font-weight:700;border-bottom:1px solid #ddd}
+      section{overflow:auto;max-height:52vh;padding:0 20px}
+      label{display:block;margin:15px 0;color:#475569;overflow-wrap:anywhere}
+      textarea{width:100%;box-sizing:border-box;margin-top:6px;border:1px solid #96a7bc;
+        border-radius:8px;padding:9px;font:18px/1.45 system-ui;resize:vertical}
+      aside{padding:12px 20px 0;font-size:14px}footer{display:flex;justify-content:flex-end;gap:10px}
+      button{padding:9px 16px;border:0;border-radius:8px;cursor:pointer;font:inherit}
+      #save{background:#11624c;color:white}button:disabled{opacity:.5;cursor:default}
+    </style><dialog aria-label="Edit Hindi translation"><header>Edit Hindi translation</header>
+    <section></section><aside role="status">Loading dialogue…</aside>
+    <footer><button id="close">Cancel</button><button id="save" disabled>Save changes</button></footer></dialog>`;
+    document.documentElement.append(host);
+    const dialog = editor = root.querySelector("dialog");
+    const status = root.querySelector("aside"), save = root.querySelector("#save");
+    const close = root.querySelector("#close");
+    dialog.onclose = () => { host.remove(); editor = null; };
+    close.onclick = () => dialog.close();
+    dialog.oncancel = e => { if (close.disabled) e.preventDefault(); };
+    dialog.onkeydown = e => e.stopPropagation();
+    dialog.showModal();
+    if (!o?.revision || !/^https?:/.test(o.url)) {
+      status.textContent = "No editable dialogue found. Use Translate this page again with the updated server.";
+      return;
+    }
+    const revision = o.revision;
+    const request = changes => chrome.runtime.sendMessage({type:"editPage", url:o.url, revision, changes});
+    try {
+      const data = await request();
+      if (editor !== dialog) return;
+      if (!data?.lines) throw Error(data?.error || "Update the local server to edit translations.");
+      const inputs = data.lines.map((line, i) => {
+        const label = document.createElement("label");
+        label.textContent = (i+1) + ". " + (line.source || "Unreadable source");
+        const input = document.createElement("textarea");
+        input.lang = "hi"; input.rows = 2; input.maxLength = 500; input.value = line.hi;
+        label.append(input); root.querySelector("section").append(label);
+        return input;
+      });
+      status.textContent = "Changes stay on this PC. Clear a field to restore its original lettering.";
+      save.disabled = false;
+      save.onclick = async () => {
+        const changes = {};
+        inputs.forEach((input, i) => {
+          const value = input.value.trim().replace(/\s+/g, " ");
+          if (value !== data.lines[i].hi) changes[i] = value;
+        });
+        if (!Object.keys(changes).length) { dialog.close(); return; }
+        if (originals.get(img) !== o || o.revision !== revision || !img.isConnected) {
+          status.textContent = "Page changed. Close and reopen the editor."; return;
+        }
+        save.disabled = close.disabled = true;
+        inputs.forEach(input => input.readOnly = true);
+        status.textContent = "Saving and redrawing…";
+        try {
+          const result = await request(changes);
+          if (!result?.image) throw Error(result?.error || "Save failed.");
+          if (o.revision === revision) applyEdit(img, o, result);
+          dialog.close();
+        } catch (e) {
+          status.textContent = e.message;
+          save.disabled = close.disabled = false;
+          inputs.forEach(input => input.readOnly = false);
+        }
+      };
+    } catch (e) { status.textContent = e.message; }
+  }
+
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg.type === "edit") {
+      editPage(msg.srcUrl);
+      sendResponse({ok:true});
+      return;
+    }
     if (msg.type === "wholeChapter") {
       if (on) {
         wholeChapter = chapterURL();

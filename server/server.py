@@ -12,7 +12,7 @@ import requests
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import detector
 import llm
@@ -216,6 +216,18 @@ async def set_config(request: Request):
         json.dump(cfg, f, indent=2, ensure_ascii=False)
     full = llm.load_config()
     return {"ready": bool(full["gemini"]["api_key"] or full["groq"]["api_key"])}
+
+
+class EditRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=16384)
+    lang: str = Field(max_length=32)
+    revision: str = Field(pattern="^[a-f0-9]{24}$")
+    changes: dict[int, str] = Field(default_factory=dict, max_length=200)
+
+
+@app.post("/edit")
+async def edit(req: EditRequest):
+    return await translator.edit_page(req.url, req.lang, req.revision, req.changes)
 
 
 @app.post("/translate")

@@ -236,6 +236,20 @@ async function libraryRequest(msg, tab) {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const tab = sender.tab;
+  if (msg.type === "editPage" && tab) {
+    (async () => {
+      if (!(await isOn(tab.id))) throw Error("Turn translation on first.");
+      const {lang} = await getSettings();
+      const response = await fetch(SERVER + "/edit", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({url:msg.url, lang, revision:msg.revision, changes:msg.changes || {}}),
+        signal:AbortSignal.timeout(90000)
+      });
+      if (!response.ok) throw Error("Cannot edit this page. Check the local server version.");
+      return response.json();
+    })().then(sendResponse).catch(e => sendResponse({error:e.message}));
+    return true;
+  }
   if (msg.type === "libraryPage" || msg.type === "libraryBook") {
     libraryRequest(msg, tab).then(sendResponse).catch(e => sendResponse({ error: e.message }));
     return true;
@@ -276,11 +290,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // right-click: "Translate this page again" (galat bana ho to cache chhod ke naya)
 function makeMenu() {
   chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({ id: "mt-edit", title: "Edit Hindi translation", contexts: ["image"] });
     chrome.contextMenus.create({ id: "mt-redo", title: "Translate this page again", contexts: ["image"] });
   });
 }
 chrome.runtime.onInstalled.addListener(makeMenu);
 chrome.runtime.onStartup.addListener(makeMenu);
 chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId === "mt-edit" && tab) chrome.tabs.sendMessage(tab.id, { type:"edit", srcUrl:info.srcUrl }).catch(() => {});
   if (info.menuItemId === "mt-redo" && tab) chrome.tabs.sendMessage(tab.id, { type: "redo", srcUrl: info.srcUrl }).catch(() => {});
 });

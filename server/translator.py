@@ -401,7 +401,7 @@ CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache")
 CACHE_VERSION = "v9"
 
 
-def _disk_get(key, follow=True):
+def _disk_get(key, follow=True, editing=False):
     if not re.fullmatch(r"[\w.-]+", key):
         return None
     path = os.path.join(CACHE_DIR, key + ".json")
@@ -413,7 +413,11 @@ def _disk_get(key, follow=True):
         if not isinstance(data, dict):
             return None
         if "page_key" in data:
-            return _disk_get(data["page_key"], False) if follow else None
+            if editing and not follow:
+                return data
+            return _disk_get(data["page_key"], False, editing) if follow else None
+        if not editing:
+            data.pop("_editor", None)
         return data
     except Exception:
         return None
@@ -523,6 +527,12 @@ async def url_cached(url, lang_choice="Auto"):
 _inflight = {}  # key -> Future: ek hi page do baar aaye (prefetch + asli) to ek hi baar translate
 _raw_jobs = {}
 _pixel_keys = OrderedDict()  # small digest pairs only, never retain decoded images
+_page_writes = [asyncio.Lock() for _ in range(32)]
+
+
+def _write_lock(key):
+    # Keep edits atomic with fresh renders without blocking unrelated chapters.
+    return _page_writes[hash(key) % len(_page_writes)]
 
 
 def needs_edges(hit, prev, next_):
@@ -628,23 +638,87 @@ async def _resolve_page(raw, digest, suffix, lang_choice, page_url, fast, fresh,
             img, _ = await asyncio.to_thread(_decode_page, raw)
         result = await _translate_page(img, lang_choice, page_url, fast, prev_raws, next_raws, backup)
         if _cacheable(result):
-            if result.get("image") or result.get("no_text"):
-                if not await asyncio.to_thread(_disk_put, key, result):
-                    result["save_failed"] = True
-            _cache[key] = result
-            if len(_cache) > MAX_CACHE:
-                _cache.popitem(last=False)
+            async with _write_lock(key):
+                await _store_page(key, result)
         if not fut.done():
             fut.set_result(result)
     except BaseException as e:
         if not fut.done():
             fut.set_exception(e)
-            fut.exception()  # "never retrieved" warning na aaye
+            fut.exception()
         raise
     finally:
         if _inflight.get(key) is fut:
             _inflight.pop(key, None)
     return key, result
+
+
+async def _store_page(key, result):
+    if result.get("image") or result.get("no_text"):
+        if not await asyncio.to_thread(_disk_put, key, result):
+            result["save_failed"] = True
+    result.pop("_editor", None)
+    _cache[key] = result
+    if len(_cache) > MAX_CACHE:
+        _cache.popitem(last=False)
+
+
+def _restore_editor_image(page):
+    data = page["_editor"]
+    w, h, top, bottom, _, _ = data["geometry"]
+    def decode(encoded):
+        with Image.open(io.BytesIO(base64.b64decode(encoded))) as im:
+            return im.copy()
+    original = decode(data["undo"])
+    base = decode(page["image"])
+    base.paste(original.crop((0, top, w, top + h)), (0, 0), decode(data["mask"]))
+    original.paste(base, (0, top))
+    return original
+
+
+def _editor_key(ukey):
+    ref = _disk_get(ukey, follow=False, editing=True)
+    return (ref or {}).get("page_key", ukey)
+
+
+def _edit_sync(key, revision, changes):
+    page = _disk_get(key, follow=False, editing=True)
+    if not page or "_editor" not in page:
+        return {"error": "No editable text saved. Translate this page again first."}
+    if page.get("revision") != revision:
+        return {"error": "The saved page changed. Reload the chapter before editing."}
+    data = page["_editor"]
+    groups, lines = data["groups"], data["lines"]
+    if not changes:
+        return {"lines": [{"source": g["text"], "hi": llm.strip_marks(line)}
+                          for g, line in zip(groups, lines)]}
+    marks = data["marks"]
+    for index, value in changes.items():
+        if not 0 <= index < len(lines) or len(value) > 500 or any(ord(c) < 32 for c in value):
+            return {"error": "Invalid correction. Use up to 500 characters per bubble."}
+        lines[index] = marks[index] + value.strip() if value.strip() else ""
+    img = _restore_editor_image(page)
+    result = _render_page(img, groups, lines, erase_ml(img, groups), page["lang"],
+                          page["provider"], *data["geometry"], editing=True)
+    result["_editor"]["marks"] = marks
+    if page.get("missing_edges"):
+        result["missing_edges"] = page["missing_edges"]
+    result["edited"] = True
+    if not _disk_put(key, result):
+        return {"error": "Save failed. Your previous translation is unchanged."}
+    result.pop("_editor")
+    return result
+
+
+async def edit_page(url, lang, revision, changes):
+    key = await asyncio.to_thread(_editor_key, _url_key(url, lang))
+    async with _write_lock(key):
+        result = await asyncio.to_thread(_edit_sync, key, revision, changes)
+        if result.get("edited"):
+            for key, value in list(_cache.items()):
+                if value.get("revision") == revision:
+                    _cache[key] = result
+        return result
 
 
 SEAM_CTX = 500  # padosi page ka kitna hissa saath jode (px, is page ki chaudai par)
@@ -1033,9 +1107,11 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
     return result
 
 
-def _render_page(img, groups, hindi, pre, lang, provider, own_w, own_h, L, R, n_prev, n_next):
+def _render_page(img, groups, hindi, pre, lang, provider, own_w, own_h, L, R, n_prev, n_next,
+                 editing=False):
     out = render_ml(img, groups, hindi, pre)
-    save_debug(img, out)
+    if not editing:
+        save_debug(img, out)
     spill = []
     if L or R:
         # Rotated lettering and erasure can extend beyond OCR boxes.
@@ -1056,6 +1132,27 @@ def _render_page(img, groups, hindi, pre, lang, provider, own_w, own_h, L, R, n_
                               "rects": [list(bounds)]})
         out = out.crop((0, L, own_w, L + own_h))
     result = {"image": _b64png(out), "lang": lang, "bubbles": len(groups), "provider": provider}
+    if pre is not None and provider != "skip" and (editing or any(hindi)):
+        # Save only original pixels changed by lettering plus the stitched margins.
+        # The editor reconstructs the original from the rendered PNG on demand.
+        original = img.crop((0, L, own_w, L + own_h))
+        r, g, b = ImageChops.difference(original, out).split()
+        changed = ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v else 0)
+        undo = Image.new("RGB", img.size)
+        undo.paste(original, (0, L), changed)
+        if L:
+            undo.paste(img.crop((0, 0, own_w, L)))
+        if R:
+            undo.paste(img.crop((0, L + own_h, own_w, img.height)), (0, L + own_h))
+        result["_editor"] = {
+            "groups": [dict(kind=g["kind"], text=str(g.get("text") or "")[:500],
+                            box=list(map(int, g["box"])), thickness=float(g["thickness"]),
+                            bbox=list(map(int, g["bbox"])) if g.get("bbox") else None) for g in groups],
+            "lines": hindi, "undo": _b64png(undo), "mask": _b64png(changed.convert("1")),
+            "marks": [re.match(r"^(?:\x02[\x10-\x1f])?\x01?", h).group() for h in hindi],
+            "geometry": [own_w, own_h, L, R, n_prev, n_next],
+        }
+        result["revision"] = os.urandom(12).hex()
     if spill:
         result["spill"] = spill
         result["ctx"] = [n_prev, n_next]

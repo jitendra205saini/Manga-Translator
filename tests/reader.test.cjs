@@ -11,7 +11,7 @@ function reader(send, probe = () => ({cached:false})) {
     console: { warn() {}, log() {} }, queueMicrotask, setTimeout: timer, setInterval: timer,
     clearTimeout: id => timers.delete(id), clearInterval: id => timers.delete(id),
     chrome: { runtime: { onMessage: { addListener(fn) { ctx.message = fn; } },
-      sendMessage: async msg => msg.type === "translate" ? (msg.probe ? probe(msg) : send(msg)) : msg.type.startsWith("library") ? send(msg) : null } },
+      sendMessage: async msg => msg.type === "translate" ? (msg.probe ? probe(msg) : send(msg)) : msg.type.startsWith("library") || msg.type === "editPage" ? send(msg) : null } },
     report(img, state) { if (state) badges.set(img, state); else badges.delete(img); }
   };
   const code = fs.readFileSync("extension/content.js", "utf8").replace(/\}\)\(\);\s*$/, `
@@ -32,6 +32,42 @@ function reader(send, probe = () => ({cached:false})) {
   return { ...ctx.window.api, scan:ctx.window.scan, ctx, timers, badges, shown, image };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test("edit saves only changed dialogue and survives a recreated page", async () => {
+  const calls = [], fields = [];
+  const r = reader(msg => {
+    calls.push(msg);
+    if (msg.type === "translate") return {image:"before", revision:"r1"};
+    if (!msg.changes) return {lines:[{source:"Wait",hi:"रुको"}, {source:"Now",hi:"अभी"}]};
+    return {image:"after", revision:"r2", edited:true};
+  });
+  const nodes = {dialog:{showModal(){}, close(){this.onclose();}}, section:{append(){}},
+    aside:{}, "#close":{}, "#save":{}};
+  r.doc.documentElement = {append(){}};
+  r.doc.createElement = tag => {
+    const el = {append(){}, remove(){}, attachShadow(){return {querySelector:k => nodes[k]};}};
+    if (tag === "textarea") fields.push(el);
+    return el;
+  };
+  const page = r.image(1);
+  r.enqueue(page);
+  await tick();
+  r.ctx.message({type:"edit",srcUrl:page.src}, null, () => {});
+  await tick();
+  assert.equal(fields[0].value, "रुको");
+  fields[0].value = "रुकिए!";
+  await nodes["#save"].onclick();
+  assert.deepEqual({...calls[2].changes}, {"0":"रुकिए!"});
+  assert.equal(calls[2].revision, "r1");
+  assert.match(page.src, /after$/);
+  page.isConnected = false;
+  const replacement = r.image(1);
+  r.enqueue(replacement);
+  await tick();
+  assert.match(replacement.src, /after$/);
+  assert.equal(r.originals.get(replacement).revision, "r2");
+  assert.equal(calls.length, 3);
+});
 
 test("relative lazy images use the final same-origin chapter URL", async () => {
   const r = reader(() => null);

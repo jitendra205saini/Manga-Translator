@@ -102,6 +102,14 @@ Only processed images present in the tab are saved. Readers that unload pages ma
 
 ## Features
 
+### Edit Hindi dialogue (development)
+
+Right-click a translated image and choose **Edit Hindi translation**. Compare the detected source with the Hindi, change a line and choose **Save changes**. Clear a field to restore the original lettering. The local renderer redraws the page without an AI request.
+
+Corrections stay in this PC’s translation cache across refreshes and restarts. Clearing the cache or explicitly retranslating can replace them. Save the chapter again to update an existing offline copy. Pages cached before this feature need **Translate this page again** once. Editing requires the updated server and extension and a page with an HTTP or HTTPS image URL.
+
+### Reading and translation
+
 - **Adaptive preloading (development)** — The reader queues more pages as you scroll faster. Choose **Translate full chapter** in the popup to queue all detected pages immediately. The next chapter waits until you approach the end of this one.
 
 - **Short replies (development)** — When Gemini or Groq retries a line, it can see nearby accepted Hindi dialogue and who is speaking to whom. In a synthetic Gemini test, “Great.” became “बहुत बढ़िया!” after a match win and “वाह, कमाल है...” after missing the last bus. Results vary by scene and model.

@@ -102,6 +102,14 @@ Sirf tab mein maujood processed images save hoti hain. Purani cache ko chapter m
 
 ## Features
 
+### Hindi dialogue edit karo (development)
+
+Translated image par right-click karke **Edit Hindi translation** chuno. Original text se Hindi compare karo, line sudhaaro aur **Save changes** dabao. Field khaali karne par us jagah original lettering wapas aa jaati hai. Edit ke liye AI call nahi lagti.
+
+Corrections PC ke translation cache mein rehti hain aur refresh ya restart ke baad bhi milti hain. Cache clear karne ya dobara translate karne par edits hat sakti hain. Offline copy update karne ke liye chapter phir se save karo. Purane cached page ke liye ek baar **Translate this page again** chuno. Iske liye updated server, extension aur HTTP ya HTTPS image URL chahiye.
+
+### Reading aur translation
+
 - **Smart preloading (development)** — Tez scroll karne par reader aur pages pehle se queue karta hai. Saare detected pages ek saath queue karne ke liye popup mein **Translate full chapter** dabao. Agle chapter ki loading tab shuru hoti hai jab tum is chapter ke end ke paas pahunchte ho.
 
 - **Chhote replies (development)** — Retry ke waqt Gemini ya Groq ko aas-paas ka Hindi dialogue aur kaun kisse baat kar raha hai, iska context milta hai. Do banaye hue scenes mein Gemini ne “Great.” ko match jeetne par “बहुत बढ़िया!” aur aakhri bus chhootne par “वाह, कमाल है...” likha. Result scene aur model par depend karta hai.

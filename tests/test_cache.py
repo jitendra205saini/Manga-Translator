@@ -185,6 +185,54 @@ class SeamTests(unittest.TestCase):
 
 
 class CacheTests(unittest.IsolatedAsyncioTestCase):
+    async def test_edit_roundtrip_preserves_art_style_and_cache_aliases(self):
+        import render
+        import llm
+        from PIL import ImageDraw
+        img = Image.new("RGB", (360, 250), "white")
+        draw = ImageDraw.Draw(img)
+        draw.rectangle((0, 0, 350, 14), fill="red")
+        draw.rectangle((0, 235, 350, 249), fill="blue")
+        draw.text((100, 100), "WAIT", font=render.get_font(24), fill="black")
+        groups = [dict(box=(70, 78, 260, 145), kind="free", text="WAIT", thickness=28)]
+        mark = llm.style_mark("shout")
+        url, alias = "https://example.org/a", "https://example.org/b"
+        key = "p_test_editor"
+        with patch.multiple(tr, llm=llm, render_ml=render.render_ml, erase_ml=render.erase_ml), \
+                patch.object(tr, "save_debug"), patch.object(llm, "usage_bump"):
+            initial = tr._render_page(img, groups, [mark+"रुको!"], render.erase_ml(img, groups),
+                                      "en", "gemini", 360, 200, 25, 25, 1, 1)
+            revision = initial["revision"]
+            await tr._store_page(key, initial)
+            self.assertNotIn("_editor", initial)
+            for u in (url, alias):
+                await tr._save_url(tr._url_key(u, "en"), key, initial)
+            async def edit(changes):
+                return await tr.edit_page(url, "en", revision, changes)
+            self.assertEqual((await edit({}))["lines"], [{"source":"WAIT", "hi":"रुको!"}])
+            for changes in ({-1:"गलत"}, {0:"x"*501}, {0:"\x01fake"}):
+                self.assertIn("error", await edit(changes))
+            with patch.object(tr, "_disk_put", return_value=False):
+                self.assertIn("error", await edit({0:"रुकिए!"}))
+            self.assertEqual(await tr.url_cached(url, "en"), initial)
+            changed = await edit({0:"रुकिए!"})
+            self.assertNotEqual(initial["image"], changed["image"])
+            self.assertNotIn("_editor", changed)
+            self.assertEqual(await tr.url_cached(alias, "en"), changed)
+            self.assertIn("error", await edit({0:"पुरानी एडिट"}))
+            tr._cache.clear()
+            self.assertEqual(await tr.url_cached(url, "en"), changed)
+            saved = tr._disk_get(key, editing=True)
+            self.assertEqual(saved["_editor"]["lines"], [mark+"रुकिए!"])
+            self.assertEqual(tr._restore_editor_image(saved).tobytes(), img.tobytes())
+            revision = changed["revision"]
+            restored = await edit({0:""})
+            self.assertTrue(restored["edited"])
+            revision = restored["revision"]
+            await edit({0:"ठहरो!"})
+            self.assertEqual(tr._disk_get(key, editing=True)["_editor"]["lines"], [mark+"ठहरो!"])
+            tr._translate_page.assert_not_awaited()
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
