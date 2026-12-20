@@ -9,6 +9,7 @@ import json
 import os
 import re
 import threading
+import unicodedata
 import time
 
 import requests
@@ -225,7 +226,7 @@ def update_memory(key, characters, recent_pairs, *, chapter=None, summary="", ad
             print("[memory] save fail:", e)
 
 
-def fix_names(text, key):
+def fix_names(text, key, style="normal"):
     """Apply aliases once and protect whole names from casual vocabulary swaps."""
     if not text:
         return text
@@ -235,13 +236,13 @@ def fix_names(text, key):
         replacements.update({n: n for n in record.get("names", {}).values()})
     matches = [n for n in replacements if n and n in text]
     if not matches:
-        return casual.casual(text)
+        return casual.casual(text, style)
     pattern = r"(?<![ऀ-ॣ०-ॿ])(" + "|".join(map(re.escape, sorted(matches, key=len, reverse=True))) + r")(?=(?:जी)?(?![ऀ-ॣ०-ॿ]))"
     protected = []
     def hold(match):
         protected.append(replacements[match.group()])
         return chr(0xF0000 + len(protected) - 1)
-    result = casual.casual(re.sub(pattern, hold, text))
+    result = casual.casual(re.sub(pattern, hold, text), style)
     return "".join(protected[ord(c) - 0xF0000] if 0 <= ord(c) - 0xF0000 < len(protected)
                    else c for c in result)
 
@@ -309,22 +310,22 @@ Recent dialogue from this chapter (context only):
 Rules:
 - Write Hindi in Devanagari, the way young people actually talk in everyday life / Hindi anime dubs. NOT shuddh/bookish Hindi.
   Use common words people really say, including common English-origin words (जैसे: टाइम, प्लान, सॉरी, ओके, फ्रेंड, स्कूल) where natural.
-  NEVER use bookish words like कृपया, धन्यवाद, यदि, केवल, किंतु, परंतु, अवश्य, सहायता, प्रतीक्षा, आवश्यक, उत्तर, प्रश्न, मित्र, शत्रु, कार्य, क्षमा, पुनः.
-  Say instead: थैंक्स, अगर, बस, पर/लेकिन, ज़रूर, मदद, इंतज़ार, ज़रूरी, जवाब, सवाल, दोस्त, दुश्मन, काम, सॉरी, फिर से.
+  Prefer अगर, मदद, इंतज़ार in everyday speech. Keep respectful language in formal scenes.
+  Preserve grief, hesitation and sarcasm without inventing jokes, slang, insults or facts.
   Bad: "मैं इस कार्य को संपन्न करने की इच्छा रखता हूँ"  Good: "मैं ये काम करना चाहता हूँ"
   Write it like an official Hindi dub / a Hindi comic written in India, NOT a word-by-word translation.
   Translate the MEANING and feeling, use natural Hindi sentence order, idioms and fillers people really use
   (अरे, यार, अच्छा, चल, बस, क्या बात है, हाय राम, उफ़, सच में?). Short, punchy lines like real people talk.
   Examples (English -> good casual Hindi):
-  "What are you doing here?!" -> "तू यहाँ क्या कर रहा है?!"   (bookish: "आप यहाँ क्या कर रहे हैं?")
+  "What are you doing here?!" -> "तुम यहाँ क्या कर रहे हो?!" (to a male peer)
   "I can't believe this..." -> "यकीन ही नहीं हो रहा..."
   "Leave me alone!" -> "मुझे अकेला छोड़ दो!"   "Shut up!" -> "चुप कर!"   "No way!" -> "हो ही नहीं सकता!"
   "That's not fair." -> "ये तो गलत है यार।"   "Thank goodness..." -> "शुक्र है..."   "Seriously?" -> "सच में?"
   "Salmon...! And high-quality grilled salmon at that!!" -> "सैल्मन...! और वो भी एकदम बढ़िया ग्रिल्ड सैल्मन!!"   (bookish: "उच्च गुणवत्ता")
   "Since everyone has eaten, let's work hard to restore the field~" -> "सबने खा लिया, तो चलो अब खेत को फिर से ठीक करने में लग जाते हैं~"   (bookish: "चूँकि", "बहाल")
   "N-no! At this rate..!" -> "न-नहीं! ऐसे तो...!"   (bookish/literal: "इस दर पर")
-  "Let's have her yield a little." (farming) -> "चलो, इससे थोड़ा शहद निकलवाते हैं"   (literal: "थोड़ा उपज देते हैं")
-  "Don't get the wrong idea!" -> "ज़्यादा मत सोच!"   "As expected of you." -> "तुझसे यही उम्मीद थी।"
+  "Your Majesty, please give the order." -> "महाराज, कृपया आदेश दीजिए।"
+  "Don't get the wrong idea!" -> "गलत मत समझना!"   "As expected of you." -> "तुझसे यही उम्मीद थी।"
 - Verb and adjective gender MUST match the speaker: female speaker -> "मैं जा रही हूँ", "मैं थक गई"; male -> "मैं जा रहा हूँ", "मैं थक गया".
   Also match the gender of the person being addressed when Hindi needs it ("तू आ गई?" to a girl).
 - Keep each speaker's level of respect consistent with the listener. Use तुम when unsure,
@@ -888,7 +889,7 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
             hindi = [clean_hi(by_id.get(i, {}).get("hi", "")) for i in range(1, total + 1)]
             if not _retry and key != "unknown" and any(hindi):
                 update_memory(key, data.get("characters"), [])
-            hindi = [h if by_id.get(i, {}).get("sfx") is True else fix_names(h, key)
+            hindi = [h if by_id.get(i, {}).get("sfx") is True else fix_names(h, key, by_id.get(i, {}).get("style"))
                      for i, h in enumerate(hindi, 1)]
             # SFX ka nishaan: render isse bada comic style mein likhta hai
             hindi = [SFX_MARK + h if h and by_id.get(i, {}).get("sfx") is True else h
@@ -962,21 +963,35 @@ def _dialogue_history(groups, hindi, by_id):
     return pairs[-8:]
 
 
+_ADDRESS = re.compile(
+    r"(?<![ऀ-ॣ०-ॿ])(?:(?P<respect>आप(?:को|से|का|की|के|ने|में)?)|"
+    r"(?P<peer>तुम(?:से|को|ने|में|्हें|्हारा|्हारी|्हारे)?)|"
+    r"(?P<close>तू|तुझ(?:से|को|में|े)|तेरा|तेरी|तेरे))(?![ऀ-ॣ०-ॿ])"
+)
+
+
+def _valid_person(name):
+    return (name not in ("unknown", "none", "unnamed", "name or empty")
+            and 0 < len(name) <= 40 and name[0].isalpha()
+            and all(c.isalpha() or c == " " or unicodedata.category(c).startswith("M")
+                    for c in name))
+
+
 def _addresses(by_id, hindi):
     forms = {}
     for i, text in enumerate(hindi, 1):
         info = by_id.get(i, {})
-        if not text or info.get("sfx") or SFX_MARK in text:
+        if (not text or info.get("sfx") or SFX_MARK in text
+                or str(info.get("style")).strip().lower() in ("thought", "narration")):
             continue
         pair = [_norm_name(info.get(field)) for field in ("speaker", "listener")]
-        if pair[0] == pair[1] or any(n in ("", "unknown", "none", "unnamed") or
-                                    len(n) > 40 or not all(c.isalpha() or c == " " for c in n)
-                                    for n in pair):
+        if pair[0] == pair[1] or not all(map(_valid_person, pair)):
             continue
-        found = set(re.findall(r"(?:^|\s)(आप|तुम|तू)(?=$|[\s,.!?।])", strip_marks(text)))
-        if len(found) == 1:
-            forms[" -> ".join(pair)] = found.pop()
-    return forms
+        for match in _ADDRESS.finditer(strip_marks(text)):
+            form = {"respect": "आप", "peer": "तुम", "close": "तू"}[match.lastgroup]
+            forms.setdefault(" -> ".join(pair), set()).add(form)
+    # Conflicting evidence must not overwrite the previous relationship.
+    return {pair: next(iter(values)) for pair, values in forms.items() if len(values) == 1}
 
 
 def _has_words(text):

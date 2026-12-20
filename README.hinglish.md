@@ -100,6 +100,8 @@ Sirf tab mein maujood processed images save hoti hain. Purani cache ko chapter m
 
 ## Features
 
+- **Dialogue ka andaaz** — “आप चिंता न करें।” jaise polite dialogue ki wording bani rehti hai. Har speaker aur listener ki jodi ke liye आपको, तुम्हें aur तुझसे jaise forms bhi yaad rakhe jaate hain.
+
 | Aap kya karte ho | App kya karta hai |
 |---|---|
 | Chapter kholte ho | Bade page images ko upar se neeche queue mein daalta hai. Popup mein progress, retries aur usage dikhta hai. |

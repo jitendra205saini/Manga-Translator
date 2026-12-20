@@ -138,6 +138,8 @@ The renderer tries balanced lines first. For masked bubbles it can also distribu
 
 ## 5. Translation providers
 
+After name normalization, the vocabulary pass skips respectful lines, whispers, thoughts, narration, scary and elegant dialogue. Address memory groups inflected pronouns by speaker and listener. It ignores thoughts, narration and sound effects. Conflicting forms for the same direction within a batch leave the previous preference unchanged.
+
 `server/llm.py` batches jobs that share a series, chapter, source language and Fast mode. Defaults are six pages and a 0.6-second collection window. Each chapter runs batches in server queue order. Different chapters can run concurrently. Queue order can differ from reading order when OCR finishes out of order.
 
 The server shares character names and gender across a series. It stores the last eight dialogue pairs, a short summary and up to 20 speaker-to-listener forms of address for each of the 12 most recently updated chapters. The chapter key hashes the URL path and selected chapter query fields. Sites with opaque routing or per-page paths may need site-specific matching.

@@ -100,6 +100,8 @@ Only processed images present in the tab are saved. Readers that unload pages ma
 
 ## Features
 
+- **Dialogue tone** — Respectful lines such as “आप चिंता न करें।” keep their wording. Relationship memory recognizes forms like आपको, तुम्हें and तुझसे for each speaker and listener.
+
 | While reading | What happens |
 |---|---|
 | Open a chapter | Eligible images enter a top-to-bottom queue. The popup shows progress, retries and provider usage. |

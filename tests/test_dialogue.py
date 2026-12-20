@@ -79,6 +79,24 @@ class DialogueTests(unittest.TestCase):
         llm.update_memory("a", {"Adesh": {"hi": "आदेश"}}, [])
         self.assertEqual(llm.fix_names("यदि आदेश आए तो बताना।", "a"), "अगर आदेश आए तो बताना।")
 
+    def test_register_and_meaning(self):
+        for line in ("महाराज से आदेश लेना।", "आप चिंता न करें।", "उत्तर दिशा में जाओ।",
+                     "क्षमा कीजिए।", "आपकी सहायता के लिए धन्यवाद।"):
+            self.assertEqual(llm.fix_names(line, "a"), line)
+        for style in ("whisper", "thought", "narration", "elegant", "scary"):
+            self.assertEqual(llm.fix_names("यदि तुम...","a", style), "यदि तुम...")
+
+    def test_inflected_address_and_conflicts(self):
+        pair = {"speaker": "मीरा", "listener": "राज"}
+        for word, expected in [("आपसे", "आप"), ("आपको", "आप"), ("तुम्हें", "तुम"),
+                               ("तुम्हारा", "तुम"), ("तुझसे", "तू"), ("तेरी", "तू")]:
+            self.assertEqual(llm._addresses({1: pair}, ["“" + word + "!”"]),
+                             {"मीरा -> राज": expected})
+        self.assertFalse(llm._addresses({1: pair, 2: pair}, ["तुमसे", "आपको"]))
+        for style in ("thought", "narration"):
+            self.assertFalse(llm._addresses({1: dict(pair, style=style)}, ["आपको"]))
+        self.assertFalse(llm._addresses({1: pair}, ["आपस में तूफान"]))
+
     def test_voice_context_excludes_sfx(self):
         history = llm._dialogue_history(
             [{"text": "Stay here"}, {"text": "Boom"}],
