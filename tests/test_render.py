@@ -13,6 +13,23 @@ from PIL import Image, ImageDraw
 
 
 class Rendering(unittest.TestCase):
+    def test_angled_sound_preserves_both_ends(self):
+        def edges(draw, text, box, fg):
+            x, y, right, bottom = box
+            draw.rectangle((x, y, x+7, y+7), fill="red")
+            draw.rectangle((right-8, bottom-8, right-1, bottom-1), fill="blue")
+            return True
+        self.assertTrue(r.is_sfx("\x01धड़ाम धड़ाम धड़ाम!"))
+        for angle in (-35, 35):
+            im = Image.new("RGB", (200, 90), "white")
+            with patch.object(r, "draw_sfx", edges):
+                self.assertTrue(r._angled_sound(im, "धड़ाम!", (5, 10, 185, 60), None, angle, 0))
+            pixels = np.array(im)
+            self.assertTrue((pixels[:, :, 0] < 100).any())
+            self.assertTrue((pixels[:, :, 2] < 100).any())
+            pixels[10:60, 5:185] = 255
+            self.assertTrue((pixels == 255).all())
+
     def test_saved_hug_panel_keeps_collar_out_of_erase_mask(self):
         import inpaint
         with Image.open(Path(__file__).resolve().parents[1] / "docs" / "sfx-hug-in.png") as im:

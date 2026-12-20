@@ -50,6 +50,26 @@ class CropTests(unittest.TestCase):
 
 
 class ArtworkTests(unittest.IsolatedAsyncioTestCase):
+    async def test_compact_sound_crop_and_beats(self):
+        import llm
+        group = dict(kind="free", text="", box=(10, 10, 88, 90))
+        scan = AsyncMock(return_value=[{"text": "KNOCK–KNOCK!"}])
+        with patch.object(tr, "_ocr", scan):
+            await tr._screen_artwork(Image.new("RGB", (100, 100)), [group], "en")
+        self.assertEqual(scan.await_count, 1)
+        with patch.object(tr, "llm", llm):
+            self.assertEqual(tr._sound_fallback(group, ""), llm.SFX_MARK + "खट खट!")
+            self.assertEqual(tr._sound_fallback(group, "ठक ठक!"), "ठक ठक!")
+            for cry, expected in [("UGH AH!", "उफ़, आह!"), ("UGH AH..", "उफ़, आह…")]:
+                effect = dict(group, text=cry)
+                self.assertEqual(tr._sound_fallback(effect, cry), llm.SFX_MARK + expected)
+                self.assertEqual(tr._sound_fallback(effect, "आह!"), "आह!")
+                self.assertEqual(tr._sound_fallback(dict(effect, speech=True), ""), "")
+            self.assertEqual(tr._sound_fallback(dict(group, text="B O O O M!"), ""),
+                             llm.SFX_MARK + "धड़ाम!")
+            for word in ("Knock it off", "BOOM BANG", "HUG", "BEEP " * 5, "N O D"):
+                self.assertFalse(tr._sound_key(word))
+
     async def test_saved_strip_logo_with_unreadable_ocr(self):
         # Two real detector boxes on the saved strip. The second was mistaken
         # for a sound when its OCR was empty. Use the same pixels for a known

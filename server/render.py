@@ -142,7 +142,9 @@ def draw_in_box(draw, text, box, fg, bg, thickness):
 def is_sfx(text):
     """AI ne SFX bataya (\x01 nishaan) aur chhota hai: bubble ke bahar ho to bada comic style."""
     t = text.lstrip("\x01").strip()
-    return text.startswith("\x01") and 0 < len(t) <= 16
+    beats = t.rstrip("!").split()
+    repeated = 2 <= len(beats) <= 4 and len(set(beats)) == 1 and len(beats[0]) <= 12
+    return text.startswith("\x01") and (0 < len(t) <= 16 or repeated)
 
 
 def draw_sfx(draw, text, box, fg=(0, 0, 0)):
@@ -823,6 +825,30 @@ def _derotate_box(box, deg):
     return (int(cx - w / 2), int(cy - h / 2), int(cx + w / 2), int(cy + h / 2))
 
 
+def _angled_sound(out, text, box, fg, angle, sigma):
+    """Rotate the full outline first, then fit visible ink inside the target."""
+    from PIL import Image, ImageFilter
+    x, y, right, bottom = box
+    w, h = right - x, bottom - y
+    if min(w, h) < 2:
+        return False
+    l, t, r, b = _derotate_box(box, angle)
+    tile = Image.new("RGBA", (r - l + 4, b - t + 4))
+    if not draw_sfx(ImageDraw.Draw(tile), text, (2, 2, tile.width-2, tile.height-2), fg):
+        return False
+    tile = tile.rotate(-angle, resample=Image.Resampling.BICUBIC, expand=True)
+    if sigma:
+        tile = tile.filter(ImageFilter.GaussianBlur(sigma))
+    bounds = tile.getbbox()
+    if not bounds:
+        return False
+    tile = tile.crop(bounds)
+    tile.thumbnail((w, h), Image.Resampling.LANCZOS)
+    at = (x + (w - tile.width)//2, y + (h - tile.height)//2)
+    out.paste(tile, at, tile.getchannel("A"))
+    return True
+
+
 def _pick_fg(orig, ebox, bg):
     """Text ka rang: original se, agar background se saaf alag dikhe; warna kaala / safed."""
     x0, y0, x1, y1 = ebox
@@ -900,6 +926,14 @@ def render_ml(img, groups, texts, pre=None):
         elif rows:
             fgc = [(f, c if abs(luminance(c) - luminance(bg)) >= 60 else fg) for f, c in rows]
         # dhundhla ya tircha original: Hindi alag layer par likho, phir dhundhla / ghuma ke chipkao
+        if sfx and angle and kind != "mask":
+            token = _style.set(style)
+            try:
+                if not _angled_sound(out, text, ebox, fg, angle, sigma):
+                    out.paste(img.crop(ebox), ebox)
+            finally:
+                _style.reset(token)
+            continue
         layer = Image.new("RGBA", out.size, (0, 0, 0, 0)) if (sigma or angle) else None
         d = ImageDraw.Draw(layer) if layer is not None else draw
         center = None
@@ -916,11 +950,7 @@ def render_ml(img, groups, texts, pre=None):
                 placed = draw_in_mask(d, text, m, ox, oy, fgc, bg, thick, None if angle else tb)
             else:
                 if sfx:
-                    b = ebox
-                    if angle:
-                        b = _derotate_box(ebox, angle)
-                        center = ((ebox[0] + ebox[2]) / 2, (ebox[1] + ebox[3]) / 2)
-                    placed = draw_sfx(d, text, b, fg)
+                    placed = draw_sfx(d, text, ebox, fg)
                 else:
                     sbg = (255, 255, 255) if luminance(fg) < 128 else (0, 0, 0)
                     b = ebox

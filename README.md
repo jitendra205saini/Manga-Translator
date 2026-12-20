@@ -100,6 +100,8 @@ Only processed images present in the tab are saved. Readers that unload pages ma
 
 ## Features
 
+- **Sound effects** — Standalone lettering such as “B O O M” and “KNOCK-KNOCK” can fall back to “धड़ाम!” and “खट खट!” when Hindi is missing. Tilted effects rotate before fitting so their outlines stay inside the artwork box.
+
 - **Artwork protection** — When removing text from textured artwork, both cleanup passes limit changes to the detected lettering area plus a small margin. They also try to preserve thin dark and light strokes that cross the crop edge.
 
 - **Hindi lettering** — The renderer measures the space available on each row of an irregular bubble. It tries to keep short words such as “है” with their phrase and adds line spacing where the lettering still fits.

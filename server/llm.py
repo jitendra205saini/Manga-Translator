@@ -356,6 +356,8 @@ Rules:
   "धक-धक", "सर्र!", "खट!" - never a verb or description ("फड़फड़ाना", "चलना" are wrong). Return "" if meaningless.
   Set "sfx": true only for audible effects. Action labels like HUG, NOD and TURN HEAD describe
   movement: translate them briefly with "sfx": false. Keep cries inside speech bubbles as dialogue.
+  Preserve repeated beats (KNOCK KNOCK -> खट खट!). Use visible context for ambiguous sounds:
+  a door slamming can be धड़ाम!, while a gunshot can be धाँय!. Read tilted lettering carefully.
   Do not invent a sound from the scene alone. If you cannot see lettering, return "".
 - "style" = how this text LOOKS / is said in the image, so the Hindi gets a matching font:
   "shout" (big / bold / jagged bubble, yelling), "whisper" (small, dotted or soft bubble), "thought" (cloud bubble,

@@ -722,11 +722,35 @@ def _expand_seam(page, stitched, dets, prev_raws, next_raws):
 _SOUNDS = {"BOOM": "धड़ाम!", "BANG": "धाँय!", "THUD": "धप्प!", "WHAM": "धड़ाम!",
            "WHOOSH": "फूँऽ!", "SPLASH": "छपाक!", "CLANG": "टनन्!", "SMACK": "चटाक!",
            "SWOOSH": "सर्र!", "BEEP": "बीप!", "DING": "टिंग!", "THUMP": "धप!",
-           "CLINK": "खनक!", "RUMBLING": "गड़गड़!", "BUZZ": "भन्न!", "KNOCK": "खट!"}
+           "CLINK": "खनक!", "RUMBLING": "गड़गड़!", "BUZZ": "भन्न!", "KNOCK": "खट!",
+           "KABOOM": "धड़ाम!", "KERPLUNK": "छपाक!", "RATTLE": "खड़खड़!",
+           "RUSTLE": "सरसर!", "CREAK": "चर्र!", "THWACK": "चटाक!", "CLATTER": "खटर-पटर!"}
+
+
+def _sound_beats(text):
+    """Allow spaced lettering or up to four repeats of one known sound."""
+    word = re.sub(r"^SFX\s*[:：-]\s*", "", (text or "").strip().upper()).rstrip("!.…")
+    if not word or len(word) > 96:
+        return ()
+    if re.fullmatch(r"[A-Z](?:[\s-]+[A-Z]){2,15}", word):
+        word = re.sub(r"[\s-]", "", word)
+    parts = re.split(r"[\s!.,…–—-]+", word)
+    if len(parts) > 4:
+        return ()
+    beats = tuple(_single_sound(part) for part in parts)
+    return beats if beats[0] and len(set(beats)) == 1 else ()
+
+
+def _cry(text):
+    return bool(re.fullmatch(r"UGH[,\s]+AH[!.…]*", (text or "").strip().upper()))
 
 
 def _sound_key(text):
-    word = re.sub(r"^SFX\s*[:：-]\s*", "", (text or "").strip().upper()).rstrip("!.…")
+    beats = _sound_beats(text)
+    return beats[0] if beats else ""
+
+
+def _single_sound(word):
     if word in _SOUNDS:
         return word
     # Stretching a vowel is common in drawn sounds. Only accept known words.
@@ -780,7 +804,7 @@ def _logo_matches(img, groups):
         for g in groups:
             a, t, right, bottom = g["box"]
             if (id(g) in matched or abs(t - y) < h or abs(right - a - w) > 24
-                    or abs(bottom - t - h) > 16 or _sound_key(g.get("text"))):
+                    or abs(bottom - t - h) > 16 or _sound_key(g.get("text")) or _cry(g.get("text"))):
                 continue
             score = cv2.matchTemplate(edges(g["box"]), template, cv2.TM_CCORR_NORMED)
             if score.max() >= .60:
@@ -803,7 +827,8 @@ async def _screen_artwork(img, groups, lang):
         x, y, r, b = g["box"]
         if id(g) in blocked or (g.get("text") or "").strip():
             continue
-        if not (2 * (b - y) <= r - x <= 1600 and 12 <= b - y <= 240):
+        if not (12 <= b - y <= 240 and 24 <= r - x <= 1600 and
+                r - x >= (0.75 if lang == "en" else 2) * (b - y)):
             continue
         budget -= 1
         crop = img.crop((max(0, x-10), max(0, y-10), min(img.width, r+10), min(img.height, b+10)))
@@ -814,7 +839,7 @@ async def _screen_artwork(img, groups, lang):
         text = " ".join(line["text"] for line in lines)
         if _credit(text):
             blocked.add(id(g))
-        elif lang == "en" and _sound_key(text):
+        elif lang == "en" and (_sound_key(text) or _cry(text)):
             g["text"] = text
     return [g for g in groups if id(g) not in blocked]
 
@@ -823,11 +848,14 @@ def _sound_fallback(group, translated):
     """Rescue standalone artwork sounds only when no Hindi was supplied."""
     if not _artwork(group):
         return translated
-    source = _sound_key(group.get("text"))
+    beats = _sound_beats(group.get("text"))
     answer = llm.strip_marks(translated).strip().rstrip("!.…")
-    if not source or (answer and _sound_key(answer) != source):
+    if _cry(group.get("text")) and (not answer or _cry(answer)):
+        ending = "…" if group["text"].strip().endswith(("..", "…")) else "!"
+        return llm.SFX_MARK + "उफ़, आह" + ending
+    if not beats or (answer and _sound_key(answer) != beats[0]):
         return translated
-    return llm.SFX_MARK + _SOUNDS[source]
+    return llm.SFX_MARK + " ".join(_SOUNDS[key].rstrip("!") for key in beats) + "!"
 
 
 async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next_raws=None, backup=False):
