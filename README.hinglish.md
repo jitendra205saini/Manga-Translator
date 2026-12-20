@@ -88,7 +88,7 @@ Manga Translator browser mein comic ki image par hi Hindi dialogue likhta hai. E
 
 1. Chapter ke saare pages load hone do. Popup mein translation finish hone par **Save chapter** dabao. Save hone tak manga tab khula rakho.
 2. **Offline library** kholo ya PC par [library](http://127.0.0.1:47391/library) use karo. Internet ke bina padhne ke liye local app chalu honi chahiye.
-3. Star se favourite banao. Arrow keys se page badlo. **Continue reading** aakhri padha hua page kholta hai. **Remove** se offline copy aur uski history hat jaati hai.
+3. Seedha scroll karo ya arrow keys se page badlo. **Continue reading** se lambi strip mein bhi wahi jagah khulti hai jahan padhna chhoda tha. **Remove** se offline copy aur uski history hat jaati hai.
 
 Sirf tab mein maujood processed images save hoti hain. Purani cache ko chapter mein jodne ke liye chapter dobara kholkar save karo. Uninstall se pehle tray app band karke server/library/ ka backup le lo.
 

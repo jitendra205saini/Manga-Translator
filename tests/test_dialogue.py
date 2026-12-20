@@ -79,6 +79,12 @@ class DialogueTests(unittest.TestCase):
         llm.update_memory("a", {"Adesh": {"hi": "आदेश"}}, [])
         self.assertEqual(llm.fix_names("यदि आदेश आए तो बताना।", "a"), "अगर आदेश आए तो बताना।")
 
+    def test_everyday_hinglish(self):
+        self.assertEqual(llm.fix_names("थोड़ा समय दो।", "a"), "थोड़ा टाइम दो।")
+        self.assertEqual(llm.fix_names("चिंता न करें।", "a"), "टेंशन मत लीजिए।")
+        for line in ("आपके पास थोड़ा टाइम है?", "प्लीज़, बस एक बार कॉल कर दो..."):
+            self.assertEqual(llm.fix_names(line, "a", "whisper"), line)
+
     def test_register_and_meaning(self):
         for line in ("महाराज से आदेश लेना।", "आप चिंता न करें।", "उत्तर दिशा में जाओ।",
                      "क्षमा कीजिए।", "आपकी सहायता के लिए धन्यवाद।"):

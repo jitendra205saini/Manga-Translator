@@ -240,6 +240,8 @@ Vision providers can receive marked page images, dialogue and series context. Te
 
 ## 10. Offline library
 
+The reader requests ordered PNG dimensions from `GET /library/layout/{key}` before displaying lazy-loaded pages. It tracks the page just below the toolbar and saves the fraction already scrolled through that page in SQLite after a 300 ms pause. Older bookmarks default to the top of the page. Browser history stores the chapter ID so refresh can reopen the reader.
+
 The popup starts an explicit save in the current content script. The script waits for pending patch draws, checks for missing previously processed image URLs, then sorts images by page position and sends each rendered Hindi PNG or original text-free page through the background worker. The worker uses the chapter URL hash as its ID and sends the tab title and site name to the local server. Pages never seen by the extension cannot be counted.
 
 The local reader at [Offline library](http://127.0.0.1:47391/library) reads server/library/books.sqlite3. This file is separate from the translation cache. Images are keyed by SHA-256 and a transaction publishes the ordered page list only when all images exist. A shorter list cannot overwrite a longer save. Unreferenced uploads older than a day are collected on the next successful save.

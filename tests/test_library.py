@@ -24,6 +24,21 @@ class LibraryTests(unittest.TestCase):
     def save(self, data):
         return lib.save_page(lib.Page(image=base64.b64encode(data).decode()))["key"]
 
+    def test_continuous_layout_and_resume(self):
+        lib.publish(self.book)
+        with lib.Image.open(lib.io.BytesIO(self.data[0])) as first, lib.Image.open(lib.io.BytesIO(self.data[1])) as second:
+            self.assertEqual(lib.layout(self.book.id), [first.size, second.size])
+        lib.change(self.book.id, lib.Change(position=2, fraction=.42))
+        lib.change(self.book.id, lib.Change(favorite=True))
+        self.assertEqual(lib.books()[0]["fraction"], .42)
+        with self.assertRaises(ValueError):
+            lib.Change(position=1, fraction=1.1)
+        lib.remove(self.book.id)
+        for data in self.data:
+            self.save(data)
+        lib.publish(self.book)
+        self.assertEqual(lib.books()[0]["fraction"], 0)
+
     def test_history_favorites_and_order(self):
         lib.publish(self.book)
         self.assertEqual(lib.image(self.book.id, 2).body, self.data[1])

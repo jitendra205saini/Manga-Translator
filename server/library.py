@@ -7,6 +7,7 @@ import json
 from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
+import struct
 import time
 
 from fastapi import APIRouter, HTTPException, Response
@@ -32,6 +33,7 @@ def database():
                 favorite INTEGER DEFAULT 0)""")
             db.execute("""CREATE TABLE IF NOT EXISTS images (
                 id TEXT PRIMARY KEY, data BLOB NOT NULL, touched REAL)""")
+            db.execute("CREATE TABLE IF NOT EXISTS offsets (id TEXT PRIMARY KEY, fraction REAL)")
             yield db
     finally:
         db.close()
@@ -49,6 +51,7 @@ class Book(BaseModel):
 
 
 class Change(BaseModel):
+    fraction: float = Field(default=0, ge=0, le=1)
     position: int | None = Field(default=None, ge=1)
     favorite: bool | None = None
 
@@ -98,7 +101,20 @@ def publish(book: Book):
 def books():
     with database() as db:
         return [dict(row) for row in db.execute(
-            "SELECT id,title,site,count,saved,opened,position,favorite FROM books ORDER BY saved DESC")]
+            """SELECT id,title,site,count,saved,opened,position,favorite,coalesce(fraction,0) AS fraction
+               FROM books LEFT JOIN offsets USING(id) ORDER BY saved DESC""")]
+
+
+@router.get("/layout/{key}")
+def layout(key: str):
+    # Verified PNGs store width and height in the first eight bytes of IHDR.
+    with database() as db:
+        rows = db.execute("""SELECT substr(i.data,17,8) FROM books b, json_each(b.pages) p
+                             JOIN images i ON i.id=p.value WHERE b.id=? ORDER BY p.key""", (key,))
+        sizes = [struct.unpack(">II", row[0]) for row in rows]
+    if not sizes:
+        raise HTTPException(404, "Chapter missing")
+    return sizes
 
 
 @router.post("/books/{key}")
@@ -107,6 +123,8 @@ def change(key: str, change: Change):
         if change.position is not None:
             cur = db.execute("UPDATE books SET position=min(count,?), opened=? WHERE id=?",
                              (change.position, time.time(), key))
+            if cur.rowcount:
+                db.execute("INSERT OR REPLACE INTO offsets VALUES(?,?)", (key, change.fraction))
         elif change.favorite is not None:
             cur = db.execute("UPDATE books SET favorite=? WHERE id=?", (change.favorite, key))
         else:
@@ -124,6 +142,7 @@ def remove(key: str):
         if not old:
             raise HTTPException(404, "Chapter missing")
         db.execute("DELETE FROM books WHERE id=?", (key,))
+        db.execute("DELETE FROM offsets WHERE id=?", (key,))
         db.execute("""DELETE FROM images WHERE id IN (SELECT value FROM json_each(?))
                       AND id NOT IN (SELECT value FROM books, json_each(books.pages))""", (old["pages"],))
     return {"ok": True}

@@ -34,7 +34,7 @@ progress{width:100%;height:5px;accent-color:#ffac61}#resume{max-width:100%;overf
 const $=id=>document.getElementById(id), base='/library/books';
 let list=[], mode='all', current, pos, serial=Promise.resolve();
 async function api(url,body){
- const res=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
+ const res=await fetch(url,body?{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
  if(!res.ok)throw Error('Library unavailable. Check the local server.');
  return res.json();
 }
@@ -68,30 +68,86 @@ function show(){
   card.append(remove);$('grid').append(card);
  }
 }
+let timer, generation=0;
+const strip=$('strip');
+history.scrollRestoration='manual';
 function save(){
-
+ clearTimeout(timer);
  if(!current)return;
- const b=current,n=pos;b.position=n;b.opened=Date.now()/1000;
- serial=serial.then(()=>api(base+'/'+b.id,{position:n})).catch(error);
+ const b=current, body={position:b.position,fraction:b.fraction};
+ serial=serial.then(()=>api(base+'/'+b.id,body)).catch(error);
 }
-function openBook(b){
- current=b;$('shelf').hidden=true;$('reader').hidden=false;$('title').textContent=b.title;
- $('page').max=b.count;$('total').textContent='/ '+b.count;
- jump(b.position);
+function mark(n,fraction){
+ pos=n;
+ if(document.activeElement!==$('page'))$('page').value=n;
+ $('prev').disabled=n===1;$('next').disabled=n===current.count;
+ current.position=n;current.fraction=fraction;current.opened=Date.now()/1000;
 }
-function jump(n){
- pos=Math.min(current.count,Math.max(1,Math.floor(n)||1));
- $('page').value=pos;$('prev').disabled=pos===1;$('next').disabled=pos===current.count;
- const pic=new Image();pic.alt='Page '+pos;pic.src=cover(current,pos);
- pic.onerror=()=>error(Error('Page unavailable. Save this chapter again.'));
- $('strip').replaceChildren(pic);window.scrollTo(0,0);save();
+function track(){
+ if(!current)return;
+ const pages=strip.children, top=strip.getBoundingClientRect().top+scrollY;
+ let lo=0,hi=pages.length-1;
+ while(lo<hi){
+  const mid=(lo+hi)>>1;
+  if(pages[mid].getBoundingClientRect().bottom<=top+0.5)lo=mid+1;
+  else hi=mid;
+ }
+ const rect=pages[lo].getBoundingClientRect();
+ if(!rect.height)return;
+ mark(lo+1,Math.max(0,Math.min(1,(top-rect.top)/rect.height)));
+ clearTimeout(timer);timer=setTimeout(save,300);
 }
-$('page').onchange=e=>jump(Number(e.target.value));
+function jump(n,fraction=0){
+ const page=Math.min(current.count,Math.max(1,Math.floor(n)||1));
+ const rect=strip.children[page-1].getBoundingClientRect();
+ window.scrollTo(0,rect.top-strip.getBoundingClientRect().top+rect.height*fraction);
+ mark(page,fraction);save();
+}
+async function openBook(b,push=true){
+ const token=++generation;
+ try{
+  const sizes=await api('/library/layout/'+b.id);
+  if(token!==generation)return;
+  if(sizes.length!==b.count)throw Error('Chapter changed. Reload the library.');
+  const pages=sizes.map(([w,h],i)=>{
+   const pic=new Image();pic.alt='Page '+(i+1);pic.width=w;pic.height=h;
+   pic.loading='lazy';pic.decoding='async';
+   pic.onerror=()=>{if(pic.isConnected)error(Error('Page unavailable. Save this chapter again.'))};
+   pic.src=cover(b,i+1);return pic;
+  });
+  if(push)history.pushState({book:b.id},'');
+  current=b;$('shelf').hidden=true;$('reader').hidden=false;$('title').textContent=b.title;
+  $('page').max=b.count;$('total').textContent='/ '+b.count;
+  strip.replaceChildren(...pages);
+  fitEnd();
+  jump(b.position,b.fraction||0);
+ }catch(e){error(e)}
+}
+function closeBook(){
+ generation++;
+ if(current)save();
+ current=null;strip.replaceChildren();$('reader').hidden=true;$('shelf').hidden=false;show();scrollTo(0,0);
+}
+function restore(){
+ const b=list.find(item=>item.id===history.state?.book);
+ if(b)openBook(b,false);else closeBook();
+}
+function fitEnd(){
+ if(!current)return;
+ const top=strip.getBoundingClientRect().top+scrollY;
+ const height=strip.lastElementChild.getBoundingClientRect().height;
+ strip.style.paddingBottom=Math.max(0,innerHeight-top-height)+'px';
+}
+window.addEventListener('resize',()=>{if(current){fitEnd();jump(pos,current.fraction)}});
+window.addEventListener('scroll',track,{passive:true});
+window.addEventListener('pagehide',save);
+window.addEventListener('popstate',restore);
+$('page').onchange=e=>{e.target.blur();jump(Number(e.target.value))};
 $('prev').onclick=()=>jump(pos-1);$('next').onclick=()=>jump(pos+1);
-$('back').onclick=()=>{current=null;$('strip').replaceChildren();$('reader').hidden=true;$('shelf').hidden=false;show();scrollTo(0,0)};
+$('back').onclick=()=>history.back();
 document.onkeydown=e=>{if(!current||e.target.tagName==='INPUT')return;
  if(e.key==='ArrowRight')$('next').click();if(e.key==='ArrowLeft')$('prev').click();if(e.key==='Escape')$('back').click()};
 $('search').oninput=show;
 for(const b of document.querySelectorAll('[data-mode]'))b.onclick=()=>{mode=b.dataset.mode;document.querySelector('.active').classList.remove('active');b.classList.add('active');show()};
-api(base).then(data=>{list=data;show()}).catch(error);
+api(base).then(data=>{list=data;restore()}).catch(error);
 </script></html>

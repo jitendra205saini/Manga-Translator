@@ -88,7 +88,7 @@ Manga Translator replaces dialogue inside comic images with Hindi while you read
 
 1. Load the entire chapter. Once translation finishes, click **Save chapter** in the popup. Keep the chapter tab open until saving completes.
 2. Open **Offline library** or the [local reader](http://127.0.0.1:47391/library). Keep the Windows app running. Reading a saved chapter needs no internet connection.
-3. Star favourites, navigate with the arrow keys and use **Continue reading** to reopen the last page. **Remove** deletes the offline copy and its reading history.
+3. Scroll continuously or use the arrow keys. **Continue reading** restores the page and your position within it. **Remove** deletes the offline copy and its reading history.
 
 Only processed images present in the tab are saved. Readers that unload pages may produce incomplete saves. To include previously cached chapters, reopen and save them. Before uninstalling, quit the tray app and back up server/library/.
 
@@ -220,7 +220,7 @@ The credits above identify models and adapted code. The projects below informed 
 | [COO](https://github.com/ku21fan/COO-Comic-Onomatopoeia) | Linking fragments of drawn sounds | Research for split SFX. Our current strip logic uses geometry. |
 | [MTL Studio](https://github.com/yucarez/mtl-studio) | Page context, OCR correction and lettering | Compare page-level prompts and text fitting inside irregular bubbles. |
 | [Mihon](https://github.com/mihonapp/mihon) | [Long-strip reader settings](https://mihon.app/docs/guides/reader-settings) | Reference for reading modes and spacing. |
-| [Komga](https://github.com/gotson/komga) | [Continuous webtoon reading](https://komga.org/docs/guides/webreader-divina/) | Reference for a future continuous offline reader. |
+| [Komga](https://github.com/gotson/komga) | [Continuous webtoon reading](https://komga.org/docs/guides/webreader-divina/) | Inspired the offline reader’s continuous vertical layout. |
 
 See the [research notes and test plan](docs/READING_RESEARCH.md) for the [COLING study on context](https://aclanthology.org/2025.coling-main.232/) and our Hindi evaluation criteria.
 

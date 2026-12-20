@@ -310,6 +310,10 @@ Recent dialogue from this chapter (context only):
 Rules:
 - Write Hindi in Devanagari, the way young people actually talk in everyday life / Hindi anime dubs. NOT shuddh/bookish Hindi.
   Use common words people really say, including common English-origin words (जैसे: टाइम, प्लान, सॉरी, ओके, फ्रेंड, स्कूल) where natural.
+  In modern Indian settings, mix everyday English into Hindi even in polite or emotional speech.
+  "Do you have a minute?" (polite) -> "आपके पास थोड़ा टाइम है?"
+  "Please, just call me once..." (pleading) -> "प्लीज़, बस एक बार कॉल कर दो..."
+  Match the setting and speaker. A food order can be ऑर्डर, a royal command is आदेश.
   Prefer अगर, मदद, इंतज़ार in everyday speech. Keep respectful language in formal scenes.
   Preserve grief, hesitation and sarcasm without inventing jokes, slang, insults or facts.
   Bad: "मैं इस कार्य को संपन्न करने की इच्छा रखता हूँ"  Good: "मैं ये काम करना चाहता हूँ"
