@@ -100,6 +100,8 @@ Sirf tab mein maujood processed images save hoti hain. Purani cache ko chapter m
 
 ## Features
 
+- **Dialogue check** — Agar “Don’t go” ka “जाओ” ban gaya, text chhoot gaya, ya speaker ke gender se verb match nahi hua, toh Gemini aur Groq sirf flagged lines ko ek batch mein dobara try karte hain. Kuch zyada formal phrases bhi check hote hain.
+
 - **Dialogue ka andaaz** — “आप चिंता न करें।” jaise polite dialogue ki wording bani rehti hai. Har speaker aur listener ki jodi ke liye आपको, तुम्हें aur तुझसे jaise forms bhi yaad rakhe jaate hain.
 
 | Aap kya karte ho | App kya karta hai |

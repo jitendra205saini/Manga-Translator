@@ -100,6 +100,8 @@ Only processed images present in the tab are saved. Readers that unload pages ma
 
 ## Features
 
+- **Selective dialogue review** — Gemini and Groq can retry individual lines for missing text, reversed commands such as “Don’t go” → “जाओ”, first-person gender mismatches and a few overly formal phrases. Flagged lines share one retry batch.
+
 - **Dialogue tone** — Respectful lines such as “आप चिंता न करें।” keep their wording. Relationship memory recognizes forms like आपको, तुम्हें and तुझसे for each speaker and listener.
 
 | While reading | What happens |

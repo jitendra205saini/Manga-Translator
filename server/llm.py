@@ -271,6 +271,8 @@ def build_prompt(pages, lang, memory, with_image):
                 # OCR ne kachra padha ("Sugvwe €"): AI ko kaho image se khud padhe, kachre par bharosa na kare
                 t = f"(OCR garbled: '{t[:40]}' - read the real text from the image)"
             item = {"id": i, "box": box, "text": t or "(OCR could not read this bubble: read it from the image)"}
+            if g.get("_review"):
+                item["correction"] = g["_review"]
             if len(pages) > 1:
                 item["page"] = pno
             bubbles.append(item)
@@ -890,7 +892,8 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
                 print("[groq] image model khaali, text model try")
                 data = _parse_json(PROVIDERS[name](cfg, prompt_txt, None, prompt_txt))
                 by_id = {int(l["id"]): l for l in data.get("lines", []) if "id" in l}
-            hindi = [clean_hi(by_id.get(i, {}).get("hi", "")) for i in range(1, total + 1)]
+            raw_lines = [str(by_id.get(i, {}).get("hi") or "") for i in range(1, total + 1)]
+            hindi = [clean_hi(line) if "\ufffd" not in line else "" for line in raw_lines]
             if not _retry and key != "unknown" and any(hindi):
                 update_memory(key, data.get("characters"), [])
             hindi = [h if by_id.get(i, {}).get("sfx") is True else fix_names(h, key, by_id.get(i, {}).get("style"))
@@ -911,7 +914,9 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
             if not _retry and name != "local":  # local: dobara poochhna = do guna der
                 omitted = {i for i, g in enumerate(all_groups)
                            if i + 1 not in by_id and g.get("kind") == "bubble" and imgs}
-                hindi = _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted)
+                omitted.update(i for i, line in enumerate(raw_lines) if "\ufffd" in line)
+                hindi = _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted,
+                                       by_id, memory["characters"])
             hindi = ["" if _corrupt_output(g, h) else h for g, h in zip(all_groups, hindi)]
             if not _retry and key != "unknown" and any(hindi):
                 update_memory(key, None, _dialogue_history(all_groups, hindi, by_id),
@@ -1018,23 +1023,65 @@ def _corrupt_output(group, h):
     return False
 
 
-def _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted=()):
-    """Jin bubbles mein asli shabd the par jawab khaali / "..." aaya, sirf unhe ek baar dobara puchho."""
+_KEEP_NEGATIVE = "Keep the negative command. Use मत with the appropriate verb."
+_NEGATIVE_COMMANDS = {
+    "go": {"जा", "जाओ", "जाइए", "चले जाओ"},
+    "stop": {"रुक", "रुको", "रुकिए"},
+    "come": {"आ", "आओ", "आइए"},
+    "move": {"हिल", "हिलो", "हिलिए"},
+    "leave": {"जा", "जाओ", "चले जाओ"},
+}
+
+
+def _review_reason(group, line, info, known):
+    """Only flag narrow, testable contradictions. Never infer gender from a name."""
+    if not line or info.get("sfx") or SFX_MARK in line or group.get("kind") == "sfx":
+        return ""
+    text = strip_marks(line).strip(" ।.!?…")
+    source = str(group.get("text") or "").lower().replace("’", "'").strip(" .!?…")
+    command = re.fullmatch(r"(?:please,?\s+)?(?:don't|do not)\s+(\w+)", source)
+    if command and text in _NEGATIVE_COMMANDS.get(command[1], ()):
+        return _KEEP_NEGATIVE
+    if info.get("style") == "narration":
+        return ""
+    gender = known.get(_norm_name(info.get("speaker"))) or info.get("gender")
+    if gender in ("f", "m"):
+        wrong = "रहा|गया|था|करूँगा|करूंगा" if gender == "f" else "रही|गई|थी|करूँगी|करूंगी"
+        if re.fullmatch(rf"मैं (?:[\u0900-\u097f]+ ){{0,6}}(?:{wrong})(?: हूँ| हूं)?", text):
+            who = "female" if gender == "f" else "male"
+            return f"Use first-person verb agreement for the {who} speaker. Preserve meaning."
+    apology = source in ("sorry", "i'm sorry", "i am sorry") and text in (
+        "मैं क्षमा प्रार्थी हूँ", "मैं माफ़ी प्रार्थी हूँ", "मैं क्षमाप्रार्थी हूँ")
+    offer = source == "i can help you" and text == "मैं आपकी सहायता करने में सक्षम हूँ"
+    if info.get("style") != "elegant" and (apology or offer):
+        return "Use everyday spoken Hindi or Hinglish, preserving respect and intent."
+    return ""
+
+
+def _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted=(), by_id=None, characters=None):
+    """Batch questionable dialogue with missing lines in one bounded retry."""
+    by_id = by_id or {}
+    known = {_norm_name(n): g for n, g in (characters or {}).items() if g in ("m", "f")}
+    reasons = {i: reason for i, (g, h) in enumerate(zip(all_groups, hindi))
+               if (reason := _review_reason(g, h, by_id.get(i + 1, {}), known))}
     miss = [i for i, (g, h) in enumerate(zip(all_groups, hindi))
-            if i in omitted or _bad_script(h) or _corrupt_output(g, h) or
+            if i in reasons or i in omitted or _bad_script(h) or _corrupt_output(g, h) or
             (_has_words(g.get("text")) and
              (not any(c.isalnum() for c in strip_marks(h)) or _still_english(h)))]
     if not miss:
         return hindi
-    hindi = ["" if _corrupt_output(g, h) else h for g, h in zip(all_groups, hindi)]
+    # Never fall back to the opposite command if the provider fails.
+    hindi = ["" if reasons.get(i) == _KEEP_NEGATIVE or _corrupt_output(g, h) else h
+             for i, (g, h) in enumerate(zip(all_groups, hindi))]
     sub, idx, k = [], [], 0
     for im, gs in pages:
         mine = [i for i in miss if k <= i < k + len(gs)]
         if mine:
-            sub.append((im, [all_groups[i] for i in mine]))
+            sub.append((im, [dict(all_groups[i], _review=reasons[i]) if i in reasons
+                             else all_groups[i] for i in mine]))
             idx.extend(mine)
         k += len(gs)
-    print(f"[reask] {len(idx)} khaali bubble(s) dobara")
+    print(f"[reask] {len(idx)} bubble(s), {len(reasons)} quality checks")
     try:
         res = translate_pages(sub, lang, page_url, fast, _retry=True)
     except Exception as e:
@@ -1045,9 +1092,16 @@ def _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted=()):
     flat = [h for part in res[0] for h in part]
     hindi = list(hindi)
     for i, h in zip(idx, flat):
+        info = by_id.get(i + 1, {})
+        if i in reasons and SFX_MARK in (h or ""):
+            continue
+        if reasons.get(i) == _KEEP_NEGATIVE and not re.search(
+                r"(?<![ऀ-ॣ०-ॿ])(?:मत|न|नहीं)(?![ऀ-ॣ०-ॿ])", strip_marks(h)):
+            continue
         if (h and any(c.isalnum() for c in strip_marks(h)) and not _bad_script(h)
-                and not _still_english(h) and not _corrupt_output(all_groups[i], h)):
-            hindi[i] = h
+                and not _still_english(h) and not _corrupt_output(all_groups[i], h)
+                and not _review_reason(all_groups[i], h, info, known)):
+            hindi[i] = style_mark(info.get("style")) + strip_marks(h) if i in reasons else h
     # dobara bhi galat lipi aayi to Urdu akshar Devanagari mein badlo (font mein Urdu nahi, dabbe dikhte)
     return [_fix_script(h) if _bad_script(h) else h for h in hindi]
 

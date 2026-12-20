@@ -114,6 +114,50 @@ class DialogueTests(unittest.TestCase):
                                   "en", llm.get_memory("a"), True)
         self.assertIn("[Mira, whisper] Stay here => यहीं रहो।", prompt)
 
+    def test_quality_retry_only_suspect_lines(self):
+        import json
+        cfg = {"providers": ["groq"], "groq": {"api_key": "offline"}}
+        url = "https://example.org/manga/86/chapter-1"
+        llm.update_memory(llm.series_key(url), {"Mira": {"g": "f"}}, [])
+        groups = [{"text": t, "box": (1, 2, 40, 50)} for t in
+                  ("Don't go!", "I am coming", "Call me", "Sorry", "Stop", "Boom")]
+        initial = [{"hi": "जाओ!", "style": "shout"},
+                   {"hi": "मैं आ रहा हूँ।", "speaker": "Mira-san", "gender": "m"},
+                   {"hi": "मुझे कॉल करो।"}, {"hi": "मैं क्षमाप्रार्थी हूँ।"},
+                   {"hi": "रु�को!"}, {"hi": "धम", "sfx": True}]
+        prompts = []
+
+        def provider(cfg, prompt, *args):
+            prompts.append(prompt)
+            lines = initial if len(prompts) == 1 else [
+                {"hi": t} for t in ("मत जाओ!", "मैं आ रही हूँ।", "सॉरी!", "रुको!")]
+            return json.dumps({"lines": [dict(line, id=i) for i, line in enumerate(lines, 1)]})
+
+        with patch.object(llm, "load_config", return_value=cfg), patch.object(llm, "usage_bump"), \
+                patch.dict(llm.PREFS, local=False, groq=True), patch.dict(llm.PROVIDERS, groq=provider):
+            pages, _ = llm.translate_pages([(Image.new("RGB", (400, 500)), groups)], "en", url)
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("female speaker", prompts[1])
+        self.assertIn("negative command", prompts[1])
+        self.assertNotIn("Call me", prompts[1])
+        self.assertNotIn("Boom", prompts[1])
+        self.assertEqual(pages[0], [llm.style_mark("shout") + "मत जाओ!", "मैं आ रही हूँ।",
+                                    "मुझे कॉल करो।", "सॉरी!", "रुको!", llm.SFX_MARK + "धम"])
+        self.assertTrue(all("_review" not in g for g in groups))
+
+    def test_review_exceptions_and_failed_correction(self):
+        for source, line, info in [
+                ("Don't stop!", "चलते रहो!", {}),
+                ("Sorry", "मैं क्षमाप्रार्थी हूँ।", {"style": "elegant"}),
+                ("I'm leaving", "मैं जा रही हूँ।", {"gender": "u"}),
+                ("Come", "मैं आ रहा हूँ।", {"gender": "f", "sfx": True}),
+                ("I was thinking", "मैं सोच रही थी।", {"gender": "f"})]:
+            self.assertFalse(llm._review_reason({"text": source}, line, info, {}))
+        groups = [{"text": "Don't go!"}]
+        with patch.object(llm, "translate_pages", return_value=([["जाइए!"]], "groq")):
+            self.assertEqual(llm._reask_missing([(None, groups)], groups, ["जाओ!"], "en", "", False),
+                             [""])
+
     def test_only_final_dialogue_and_full_scene_reach_memory(self):
         cfg = {"providers": ["groq"], "groq": {"api_key": "offline"}}
         replies = [

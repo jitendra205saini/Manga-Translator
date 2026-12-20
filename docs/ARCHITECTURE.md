@@ -138,6 +138,8 @@ The renderer tries balanced lines first. For masked bubbles it can also distribu
 
 ## 5. Translation providers
 
+Gemini and Groq share one selective retry for missing or damaged text and dialogue checks. Rules cover a small set of English negative commands, Hindi first-person agreement and specific formal apologies and offers. Known character gender takes priority over line metadata. The retry includes correction hints and the affected page images when vision is enabled. A failed correction keeps the initial wording except for corrupt output and detected reversed commands, which are suppressed. These checks do not validate general semantic accuracy.
+
 After name normalization, the vocabulary pass skips respectful lines, whispers, thoughts, narration, scary and elegant dialogue. Address memory groups inflected pronouns by speaker and listener. It ignores thoughts, narration and sound effects. Conflicting forms for the same direction within a batch leave the previous preference unchanged.
 
 `server/llm.py` batches jobs that share a series, chapter, source language and Fast mode. Defaults are six pages and a 0.6-second collection window. Each chapter runs batches in server queue order. Different chapters can run concurrently. Queue order can differ from reading order when OCR finishes out of order.
