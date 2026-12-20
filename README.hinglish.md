@@ -100,6 +100,8 @@ Sirf tab mein maujood processed images save hoti hain. Purani cache ko chapter m
 
 ## Features
 
+- **Artwork protection** — Textured artwork par text hatate waqt dono cleanup passes detected text ke aas-paas hi kaam karte hain. Crop ke kinare se aane wali patli dark aur light lines ko bachane ki bhi koshish hoti hai.
+
 - **Hindi lettering** — Bubble ke andar har line ki jagah alag se maapi jaati hai. Renderer “है” jaise chhote shabd ko pichhle phrase ke saath rakhne ki koshish karta hai. Jagah ho toh lines ke beech gap bhi badhta hai.
 
 - **Dialogue check** — Agar “Don’t go” ka “जाओ” ban gaya, text chhoot gaya, ya speaker ke gender se verb match nahi hua, toh Gemini aur Groq sirf flagged lines ko ek batch mein dobara try karte hain. Kuch zyada formal phrases bhi check hote hain.

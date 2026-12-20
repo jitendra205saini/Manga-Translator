@@ -100,6 +100,8 @@ Only processed images present in the tab are saved. Readers that unload pages ma
 
 ## Features
 
+- **Artwork protection** — When removing text from textured artwork, both cleanup passes limit changes to the detected lettering area plus a small margin. They also try to preserve thin dark and light strokes that cross the crop edge.
+
 - **Hindi lettering** — The renderer measures the space available on each row of an irregular bubble. It tries to keep short words such as “है” with their phrase and adds line spacing where the lettering still fits.
 
 - **Selective dialogue review** — Gemini and Groq can retry individual lines for missing text, reversed commands such as “Don’t go” → “जाओ”, first-person gender mismatches and a few overly formal phrases. Flagged lines share one retry batch.

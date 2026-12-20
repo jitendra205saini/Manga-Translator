@@ -134,6 +134,8 @@ In an offline check of [the saved webtoon](webtoon-en.jpg), six free-text credit
 
 For text on artwork, `inpaint.letter_mask` labels dark and light regions separately. It checks each component's dimensions and density once, then looks up the result for each pixel. The background label is always excluded. This avoids scanning the entire crop for every letter.
 
+For non-flat free text, `artwork_limits` restricts both erase passes to the detected box plus a 2–5 pixel margin. Black-hat and top-hat filters identify thin contrasting strokes connected to the expanded crop edge. Both passes reuse the same protection mask. This heuristic can miss enclosed details or retain text touching a drawing. It does not identify faces or hair.
+
 The renderer estimates row heights from a balanced wrap and measures continuous spans inside the mask. For 2–9 lines and up to 40 words, it scores whole-word breaks against those widths, with penalties for isolated short endings and Hindi postpositions at the start of a line. Balanced and oval layouts remain available as fallbacks. Each candidate must fit the actual shaped glyph bounds, including strokes, across the full height of each row. After choosing the font size, the renderer tries extra line spacing and keeps it only if all rows still fit. SFX skip the dialogue-specific adjustments. If the minimum size fails, the renderer can scale a complete shaped block.
 
 ## 5. Translation providers

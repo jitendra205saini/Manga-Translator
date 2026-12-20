@@ -119,6 +119,40 @@ def _components(binary, margin=1, min_area=10):
     return np.isin(lab, np.flatnonzero(keep) + 1).astype(np.uint8)
 
 
+def artwork_limits(arr, crop, text_box):
+    """Limit both erase passes to the lettering and shield thin crossing strokes."""
+    x0, y0, x1, y1 = crop
+    left, top, right, bottom = text_box
+    region = arr[y0:y1, x0:x1]
+    h, w = region.shape[:2]
+    allowed = np.zeros((h, w), dtype=np.uint8)
+    # The expanded crop provides context. Allow a small halo for anti-aliasing.
+    pad = min(5, max(2, min(right - left, bottom - top) // 20))
+    allowed[max(0, top-y0-pad):bottom-y0+pad, max(0, left-x0-pad):right-x0+pad] = 1
+    if min(h, w) < 12:
+        return allowed
+    gray = cv2.cvtColor(region, cv2.COLOR_RGB2GRAY)
+    kernel = np.ones((7, 7), np.uint8)
+    for op in (cv2.MORPH_BLACKHAT, cv2.MORPH_TOPHAT):
+        # Local contrast works on gradients as well as dark and light panels.
+        ridges = cv2.morphologyEx(gray, op, kernel)
+        ink = (ridges >= 45).astype(np.uint8)
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(ink, connectivity=8)
+        if n <= 1:
+            continue
+        x, y, cw, ch, area = stats.T
+        edge = (x == 0) | (y == 0) | (x + cw == w) | (y + ch == h)
+        # A crossing can split a stroke into two unequal pieces. Shorter
+        # fragments qualify only when they are long and narrow on one axis.
+        slender = (np.maximum(cw, ch) >= 8 * np.minimum(cw, ch))
+        crossing = slender & ((cw >= .2 * w) | (ch >= .2 * h))
+        spans = (cw >= .5 * w) | (ch >= .5 * h)
+        protect = edge & (spans | crossing) & (area <= 6 * np.maximum(cw, ch))
+        protect[0] = False
+        allowed[protect[labels]] = 0
+    return allowed
+
+
 def content_mask(arr, box, grow=2):
     """Art par text (comic-translate ka tarika, Apache-2.0): Otsu se kaale aur safed dono letters,
     sirf box ke andar band tukde. Box thoda bada hona chahiye taaki letters kinare na chhooen."""

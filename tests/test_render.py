@@ -13,6 +13,60 @@ from PIL import Image, ImageDraw
 
 
 class Rendering(unittest.TestCase):
+    def test_saved_hug_panel_keeps_collar_out_of_erase_mask(self):
+        import inpaint
+        with Image.open(Path(__file__).resolve().parents[1] / "docs" / "sfx-hug-in.png") as im:
+            pixels = np.array(im.convert("RGB"))
+        crop = (674, 442, 867, 521)
+        allowed = inpaint.artwork_limits(pixels, crop, (690, 448, 851, 515))
+        mask = inpaint.content_mask(pixels, crop) & allowed
+        self.assertFalse(mask[:, :10].any())
+        letters = pixels[455:506, 710:848].max(axis=2) < 60
+        self.assertGreater(letters.sum(), 500)
+        self.assertTrue(mask[13:64, 36:174][letters].all())
+
+    def test_artwork_limits_preserve_crossing_lines_on_gradient(self):
+        import inpaint
+        arr = np.empty((90, 150, 3), dtype=np.uint8)
+        arr[:] = np.linspace(80, 170, 150, dtype=np.uint8)[None, :, None]
+        arr[20:23] = 0
+        arr[:, 110:112] = 255
+        arr[35:53, 45:50] = 0
+        arr[35:53, 65:70] = 255
+        allowed = inpaint.artwork_limits(arr, (0, 0, 150, 90), (20, 12, 130, 78))
+        self.assertFalse(allowed[20:23].any())
+        self.assertFalse(allowed[:, 110:112].any())
+        self.assertFalse(allowed[:, :15].any())
+        self.assertTrue(allowed[35:53, 45:70].all())
+
+    def test_second_pass_cannot_repaint_artwork(self):
+        import inpaint
+        pixels = np.full((100, 180, 3), 140, dtype=np.uint8)
+        pixels[45:48] = 0
+        pixels[49:63, 65:70] = 0
+        group = {"box": (30, 20, 150, 80), "kind": "free", "thickness": 12}
+        calls = []
+
+        def broad_mask(arr, box, **kwargs):
+            x, y, right, bottom = box
+            return np.ones((bottom-y, right-x), dtype=np.uint8)
+
+        def paint(arr, mask, box):
+            calls.append(mask.copy())
+            arr[mask != 0] = 200
+
+        with patch.object(r, "_is_flat", return_value=False), \
+                patch.object(inpaint, "content_mask", broad_mask), \
+                patch.object(inpaint, "letter_mask", broad_mask), \
+                patch.object(inpaint, "inpaint_region", paint):
+            _, erased, _ = r.erase_ml(Image.fromarray(pixels), [group])
+        self.assertEqual(len(calls), 2)
+        for mask in calls:
+            self.assertFalse(mask[45:48].any())
+            self.assertFalse(mask[:, :27].any())
+            self.assertTrue(mask[49:63, 65:70].all())
+        np.testing.assert_array_equal(erased[45:48], pixels[45:48])
+
     def test_unequal_rows_and_phrase_breaks(self):
         draw = ImageDraw.Draw(Image.new("RGB", (300, 160)))
         font = r.get_font(20)
