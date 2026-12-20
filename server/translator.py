@@ -522,6 +522,12 @@ async def url_cached(url, lang_choice="Auto"):
 _inflight = {}  # key -> Future: ek hi page do baar aaye (prefetch + asli) to ek hi baar translate
 
 
+def needs_edges(hit, prev, next_):
+    missing = hit.get("missing_edges", ())
+    return bool((prev and (hit.get("no_text") or "prev" in missing)) or
+                (next_ and (hit.get("no_text") or "next" in missing)))
+
+
 def _cacheable(result):
     """Keep completed pages from every translator. Retry failures."""
     return result.get("provider") != "skip" and not result.get("error")
@@ -847,6 +853,15 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
 
     print(f"[translate] {img.size} lang={lang} via={result.get('provider', '-')} bubbles={result['bubbles']} "
           f"{time.time() - t0:.1f}s (ocr {t_ocr:.1f}s)")
+    # A standalone first pass can clip a bubble. Only recheck a touched
+    # edge when that neighbour actually becomes available.
+    missing = []
+    if not L and any(d["box"][1] <= 16 for d in dets):
+        missing.append("prev")
+    if not R and any(d["box"][3] >= own_h + L - 16 for d in dets):
+        missing.append("next")
+    if missing and result.get("image"):
+        result["missing_edges"] = missing
     if result.get("image") and result.get("bubbles"):
         llm.usage_bump("pages")
     return result

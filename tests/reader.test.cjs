@@ -8,7 +8,7 @@ function reader(send, probe = () => ({cached:false})) {
   const timer = (fn, ms) => { timers.set(ms, fn); return ms; };
   const ctx = { location: {href: "https://example.org/chapter"},
     innerWidth: 900, window: {}, document: { images: [], querySelectorAll() { return this.images; }, addEventListener() {} }, addEventListener() {},
-    console: { warn() {} }, queueMicrotask, setTimeout: timer, setInterval: timer,
+    console: { warn() {}, log() {} }, queueMicrotask, setTimeout: timer, setInterval: timer,
     clearTimeout: id => timers.delete(id), clearInterval: id => timers.delete(id),
     chrome: { runtime: { onMessage: { addListener() {} },
       sendMessage: async msg => msg.type === "translate" ? (msg.probe ? probe(msg) : send(msg)) : msg.type.startsWith("library") ? send(msg) : null } },
@@ -16,7 +16,8 @@ function reader(send, probe = () => ({cached:false})) {
   };
   const code = fs.readFileSync("extension/content.js", "utf8").replace(/\}\)\(\);\s*$/, `
     on = true; badge = report; canvasBase64 = () => "png"; stack = () => [];
-    prefetchNext = () => {}; window.api = { addSpills, spills, originals, enqueue, stop, empty, saveChapter, library, doc:document };
+    const prefetch = prefetchNext;
+    prefetchNext = () => {}; window.api = { prefetch, addSpills, spills, originals, enqueue, stop, empty, saveChapter, library, composing, needsEdges, doc:document };
   })();`);
   vm.runInNewContext(code, ctx);
   function image(n) {
@@ -27,9 +28,79 @@ function reader(send, probe = () => ({cached:false})) {
       getAttribute(k) { return this[k]; }, hasAttribute() { return false; },
       removeAttribute() {}, closest() { return null; } };
   }
-  return { ...ctx.window.api, timers, badges, shown, image };
+  return { ...ctx.window.api, ctx, timers, badges, shown, image };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test("relative lazy images use the final same-origin chapter URL", async () => {
+  const r = reader(() => null);
+  r.ctx.URL = URL;
+  r.ctx.location.origin = "https://example.org";
+  r.doc.querySelector = () => ({href:"https://example.org/next"});
+  r.ctx.fetch = async () => ({ok:true, url:"https://example.org/books/b/", text:async()=>""});
+  r.ctx.DOMParser = class {
+    parseFromString() { return {querySelectorAll:()=>[
+      {getAttribute:k=>k==="data-src" ? "01.jpg" : null}
+    ]}; }
+  };
+  let message;
+  r.ctx.chrome.runtime.sendMessage = async msg => { message = msg; };
+  await r.prefetch();
+  assert.equal(message.chapterUrl, "https://example.org/books/b/");
+  assert.equal(message.urls[0], "https://example.org/books/b/01.jpg");
+  assert.equal(message.source, r.ctx.location.href);
+});
+
+test("only a newly available clipped side invalidates a cached page", () => {
+  const {needsEdges} = reader(() => null);
+  const hit = {image:"partial", missing_edges:["next"]};
+  assert.ok(!needsEdges(hit, [1], []));
+  assert.ok(needsEdges(hit, [], [1]));
+  assert.ok(!needsEdges({image:"complete"}, [1], [1]));
+  assert.ok(needsEdges({no_text:true}, [1], []));
+});
+
+test("offline save waits for patches and refuses missing pages", async () => {
+  const r = reader(msg => msg.type === "translate" ? {image:"base"} : null);
+  r.doc.images = [r.image(1), r.image(2)];
+  r.doc.images.forEach(r.enqueue);
+  await tick();
+  let release;
+  const job = new Promise(resolve => { release = resolve; });
+  r.composing.add(job);
+  const save = r.saveChapter();
+  r.doc.images.shift().isConnected = false;
+  r.composing.delete(job);
+  release();
+  await assert.rejects(save, /previously processed/);
+});
+
+test("prefetch uses destination chapter and stops after tab navigation", async () => {
+  const source = "https://reader.example/a", chapterUrl = "https://reader.example/b";
+  let current = source, listener;
+  const calls = [];
+  const event = {addListener() {}};
+  const chrome = {commands:{onCommand:event}, tabs:{onUpdated:event,onRemoved:event,
+    get:async () => ({id:1,url:current})}, contextMenus:{onClicked:event},
+    runtime:{onInstalled:event,onStartup:event,onMessage:{addListener(fn){listener=fn;}}}};
+  const ctx = {chrome, URL, console, record(body){ calls.push(body); current = chapterUrl; }};
+  vm.runInNewContext(fs.readFileSync("extension/background.js","utf8") + `
+    isOn=async()=>true; getSettings=async()=>({});
+    postServer=async body=>{ record(body); return {image:"cached"}; };
+  `, ctx);
+  function send(url) {
+    listener({type:"prefetch", source, chapterUrl:url, urls:[source+"/1",source+"/2"]},
+      {tab:{id:1,url:source}}, ()=>{});
+  }
+  send("https://other.example/c");
+  await tick();
+  assert.equal(calls.length,0);
+  send(chapterUrl);
+  await tick();
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].page_url,chapterUrl);
+  assert.equal(calls[0].cacheOnly,true);
+});
 
 test("reverse replies display top to bottom and blank pages clear", async () => {
   const pending = new Map();

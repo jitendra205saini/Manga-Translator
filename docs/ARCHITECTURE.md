@@ -69,7 +69,8 @@ sequenceDiagram
 - `IntersectionObserver` watches up to 4,000 px ahead. A three-second scan also looks for eligible images across the document. The queue sorts by vertical position and runs up to eight jobs. Replies are applied in dispatch order. A slow job checks for a saved result every eight seconds. An attempt times out after 75 seconds. The first retry keeps its place for three seconds. Subsequent retries run after 10, 25 and 45 seconds, then once a minute so a failed page cannot block the whole chapter. Provider limits have separate retry timers.
 - `MutationObserver` watches inserted images, `src`, `srcset` and common lazy attributes. `originals` tracks individual elements. `recent` keeps up to 40 HTTP(S) URLs in the current document. Turning translation off restores originals and clears this map. A new document can still use the server cache.
 - For ordinary HTTP images the content script probes the URL cache before copying the canvas. On a URL miss, the background script tries available canvas data, browser download, server download and finally a cropped screenshot when the full image is visible in the active tab.
-- When the queue drains after at least three translated elements, the extension can prefetch up to four images from a detected next chapter. This can use provider quota. Prefetch skips the separate probe, but the server still checks its URL cache.
+- When the queue drains after at least three translated elements, the extension can prefetch up to four images. It checks the final same-origin chapter URL and uses it for context and relative image URLs. The worker checks the source tab before each image and probes the cache before downloading. Navigation stops subsequent requests. An in-flight request can still finish and use provider quota.
+- New translations record missing neighbours when detections reach within 16 px of the top or bottom. On a later lookup with that neighbour loaded, the reader and server bypass the incomplete URL hit and check the context-specific image cache. Older cached images without this metadata remain readable.
 
 ## 3. Translation pipeline
 
@@ -231,7 +232,7 @@ Vision providers can receive marked page images, dialogue and series context. Te
 
 ## 10. Offline library
 
-The popup starts an explicit save in the current content script. The script sorts processed images by page position and sends the rendered Hindi PNG or original text-free page through the background worker. The worker uses the chapter URL hash as its ID and sends the tab title and site name to the local server. Readers that recycle elements may expose only part of a chapter.
+The popup starts an explicit save in the current content script. The script waits for pending patch draws, checks for missing previously processed image URLs, then sorts images by page position and sends each rendered Hindi PNG or original text-free page through the background worker. The worker uses the chapter URL hash as its ID and sends the tab title and site name to the local server. Pages never seen by the extension cannot be counted.
 
 The local reader at [Offline library](http://127.0.0.1:47391/library) reads server/library/books.sqlite3. This file is separate from the translation cache. Images are keyed by SHA-256 and a transaction publishes the ordered page list only when all images exist. A shorter list cannot overwrite a longer save. Unreferenced uploads older than a day are collected on the next successful save.
 

@@ -173,7 +173,7 @@ async function handleTranslate(msg, tab) {
                  gemini: st.gemini !== false, local: !!st.local, groq: st.groq !== false };
 
   // agla chapter pehle se translate ho chuka: download/upload ke bina seedha
-  if (msg.url && !msg.fresh && !msg.prefetch && !msg.checked) {
+  if (msg.url && !msg.fresh && !msg.checked) {
     const r = await postServer({ ...base, cacheOnly: true });
     if (r && (r.image || r.no_text)) return r;
   }
@@ -252,10 +252,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "prefetch") {
     // ek-ek karke, peeche (asli pages ki jagah na le)
     (async () => {
-      for (const u of msg.urls || []) {
-        await handleTranslate({ src: u, url: u, prefetch: true }, tab).catch(() => {});
+      if (!tab?.url || tab.url !== msg.source || !Array.isArray(msg.urls)) return;
+      const chapter = new URL(msg.chapterUrl);
+      if (chapter.origin !== new URL(tab.url).origin || chapter.href === tab.url ||
+          !/^https?:$/.test(chapter.protocol)) return;
+      for (const u of msg.urls.slice(0, 4)) {
+        if (!/^https?:\/\//i.test(u)) continue;
+        const current = await chrome.tabs.get(tab.id);
+        if (current.url !== msg.source || !(await isOn(tab.id))) break;
+        await handleTranslate({ src: u, url: u }, { ...current, url: chapter.href, active: false });
       }
-    })();
+    })().catch(e => console.warn("[manga-tr] prefetch stopped", e));
     sendResponse({ ok: true });
     return;
   }

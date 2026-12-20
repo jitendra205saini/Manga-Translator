@@ -50,6 +50,13 @@ class CropTests(unittest.TestCase):
 
 
 class SeamTests(unittest.TestCase):
+    def test_cache_rechecks_only_unseen_edges(self):
+        hit = {"image": "partial", "missing_edges": ["prev"]}
+        self.assertTrue(tr.needs_edges(hit, ["strip"], []))
+        self.assertFalse(tr.needs_edges(hit, [], ["strip"]))
+        self.assertFalse(tr.needs_edges({"image": "legacy"}, [1], [1]))
+        self.assertTrue(tr.needs_edges({"no_text": True}, [], [1]))
+
     def test_crop_ocr_uses_bubble_center_and_half_open_edges(self):
         groups = [{"box": (0, 10, 30, 40), "bbox": (0, 0, 40, 100)},
                   {"box": (0, 80, 40, 120)},

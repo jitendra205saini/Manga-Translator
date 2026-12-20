@@ -203,7 +203,22 @@ For local English translation, enable Local AI and disable Gemini, Groq and Back
 - [ogkalu/comic-text-and-bubble-detector](https://huggingface.co/ogkalu/comic-text-and-bubble-detector) for bubble and text detection
 - [LaMa](https://github.com/advimman/lama), using the [manga-tuned ONNX model by ogkalu](https://huggingface.co/ogkalu/lama-manga-onnx-dynamic), for inpainting
 - [comic-translate](https://github.com/ogkalu2/comic-translate) (Apache-2.0) for the text mask on artwork and the text colour detection, adapted in `inpaint.py` and `render.py`
-- Inspired by [manga-image-translator](https://github.com/zyddnys/manga-image-translator), [BallonsTranslator](https://github.com/dmMaze/BallonsTranslator) and [comic-translate](https://github.com/ogkalu2/comic-translate)
+
+### Project references
+
+The credits above identify models and adapted code. The projects below informed our research and design. Some ideas are still under evaluation.
+
+| Project | What we studied | Where it matters here |
+|---|---|---|
+| [Manga Image Translator](https://github.com/zyddnys/manga-image-translator) | OCR thresholds and glossaries | Compare uncertain readings and keep character names consistent. A user-editable glossary is planned. |
+| [BallonsTranslator](https://github.com/dmMaze/BallonsTranslator) | Editing individual text regions and styling | Reference for a future correction tool with undo. |
+| [Koharu](https://github.com/koharu-rs/koharu) | Separate detection of sound effects and glyph masks | Evaluate missed effects and protect nearby artwork. |
+| [COO](https://github.com/ku21fan/COO-Comic-Onomatopoeia) | Linking fragments of drawn sounds | Research for split SFX. Our current strip logic uses geometry. |
+| [MTL Studio](https://github.com/yucarez/mtl-studio) | Page context, OCR correction and lettering | Compare page-level prompts and text fitting inside irregular bubbles. |
+| [Mihon](https://github.com/mihonapp/mihon) | [Long-strip reader settings](https://mihon.app/docs/guides/reader-settings) | Reference for reading modes and spacing. |
+| [Komga](https://github.com/gotson/komga) | [Continuous webtoon reading](https://komga.org/docs/guides/webreader-divina/) | Reference for a future continuous offline reader. |
+
+See the [research notes and test plan](docs/READING_RESEARCH.md) for the [COLING study on context](https://aclanthology.org/2025.coling-main.232/) and our Hindi evaluation criteria.
 
 ---
 

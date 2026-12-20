@@ -203,7 +203,22 @@ Project code [MIT](LICENSE) ke under hai. [Fonts ke licences](server/fonts/) aur
 - Bubble aur text pehchanne ke liye [ogkalu/comic-text-and-bubble-detector](https://huggingface.co/ogkalu/comic-text-and-bubble-detector)
 - Inpainting ke liye [LaMa](https://github.com/advimman/lama), [ogkalu ka manga par tuned ONNX model](https://huggingface.co/ogkalu/lama-manga-onnx-dynamic)
 - Art par text ka mask aur text ka rang pakadne ka tarika [comic-translate](https://github.com/ogkalu2/comic-translate) (Apache-2.0) se, `inpaint.py` aur `render.py` mein
-- Inspiration: [manga-image-translator](https://github.com/zyddnys/manga-image-translator), [BallonsTranslator](https://github.com/dmMaze/BallonsTranslator) aur [comic-translate](https://github.com/ogkalu2/comic-translate)
+
+### Kis project se kya seekha
+
+Upar un models aur code ka credit hai jo project mein use hue hain. Neeche research ke references hain. Kuch ideas par abhi kaam baaki hai.
+
+| Project | Kya dekha | Hamare project mein iska use |
+|---|---|---|
+| [Manga Image Translator](https://github.com/zyddnys/manga-image-translator) | OCR thresholds aur glossary | Doubtful readings compare karna aur naam consistent rakhna. Custom glossary abhi planned hai. |
+| [BallonsTranslator](https://github.com/dmMaze/BallonsTranslator) | Ek bubble ka text aur style edit karna | Aage correction aur undo feature ke liye reference. |
+| [Koharu](https://github.com/koharu-rs/koharu) | SFX alag detect karna aur aksharon ka mask banana | Missed SFX aur aas-paas ki artwork bachane ke liye research. |
+| [COO](https://github.com/ku21fan/COO-Comic-Onomatopoeia) | Bikhre hue sound effects ke tukde jodna | Kate SFX par research. Abhi hum position aur overlap se strips jodte hain. |
+| [MTL Studio](https://github.com/yucarez/mtl-studio) | Page ka context, OCR correction aur lettering | Poore page ka prompt aur alag shapes ke bubbles mein text fitting compare karna. |
+| [Mihon](https://github.com/mihonapp/mihon) | [Long-strip settings](https://mihon.app/docs/guides/reader-settings) | Reading mode aur pages ke beech ki spacing ke liye reference. |
+| [Komga](https://github.com/gotson/komga) | [Continuous webtoon reading](https://komga.org/docs/guides/webreader-divina/) | Offline reader mein continuous scrolling ke liye reference. |
+
+[Research notes aur test plan](docs/READING_RESEARCH.md) mein [context par COLING study](https://aclanthology.org/2025.coling-main.232/) aur Hindi quality check karne ka tareeka hai.
 
 ---
 

@@ -11,6 +11,15 @@
   // Readers can destroy and recreate pages while scrolling. Keep recent
   // results (including temporary fallback translations) until OFF.
   const recent = new Map();
+  const processed = new Set();
+  let processedUrl = "";
+  function trackPage(src) {
+    if (processedUrl !== location.href) {
+      processed.clear();
+      processedUrl = location.href;
+    }
+    processed.add(src);
+  }
   function remember(url, hindi) {
     if (!/^https?:/.test(url)) return;
     recent.delete(url);
@@ -120,14 +129,23 @@
       const o = originals.get(t);
       if (!o?.base) continue;
       o.tok = (o.tok || 0) + 1;
+      o.patchFailed = false;
       o.hindi = o.base;
-      remember(o.url, o.base);
+      if (!o.recheck) remember(o.url, o.base);
       for (const a in o.lazyAttrs || {}) t.setAttribute(a, o.base);
       if (!showOriginal) t.src = o.base;
     }
   }
   const loadImg = (u) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = u; });
-  async function compose(t) {
+  const composing = new Set();
+  function compose(t) {
+    if (!spills.has(t) || !originals.has(t)) return;
+    const job = drawSpills(t);
+    composing.add(job);
+    job.finally(() => composing.delete(job));
+    return job;
+  }
+  async function drawSpills(t) {
     const o = originals.get(t), m = spills.get(t);
     if (!o || !o.base || !m || !m.size) return;
     const tok = (o.tok = (o.tok || 0) + 1);
@@ -156,10 +174,14 @@
       }
       if (tok !== o.tok || originals.get(t) !== o) return;
       o.hindi = c.toDataURL("image/png");
-      remember(o.url, o.hindi);
+      if (!o.recheck) remember(o.url, o.hindi);
       for (const a in o.lazyAttrs || {}) t.setAttribute(a, o.hindi);
       if (!showOriginal) t.src = o.hindi;
-    } catch (e) { console.warn("[manga-tr] spill compose fail", e); }
+      o.patchFailed = false;
+    } catch (e) {
+      if (tok === o.tok) o.patchFailed = true;
+      console.warn("[manga-tr] spill compose fail", e);
+    }
   }
 
   const loaded = (img) => img.complete && img.naturalWidth >= MIN_W &&
@@ -303,6 +325,10 @@
     }
   }
 
+  function needsEdges(hit, prev, next) {
+    return (prev.length && (hit?.no_text || hit?.missing_edges?.includes("prev"))) ||
+           (next.length && (hit?.no_text || hit?.missing_edges?.includes("next")));
+  }
   // A lost reply used to leave a spinner even after the server saved the page.
   async function requestPage(msg, img, id) {
     let timer, probe, checking = false;
@@ -314,7 +340,7 @@
         checking = true;
         try {
           const r = await chrome.runtime.sendMessage({ type: "translate", url: msg.url, probe: true });
-          if (r?.image || (r?.no_text && !msg.prev.length && !msg.next.length)) resolve(r);
+          if ((r?.image || r?.no_text) && !needsEdges(r, msg.prev, msg.next)) resolve(r);
         } catch {} finally { checking = false; }
       }, 8000);
     });
@@ -374,7 +400,7 @@
   }
 
   // ---------- agla chapter: is chapter ke saare page ho gaye to agle ke pehle 4 pehle se ----------
-  let prefetched = false;
+  let prefetched = "";
   const NEXT_TXT = /^\s*(next|next chapter|next chap|ch\.? ?next|다음|다음 화|下一[章话話页]|अगला)\s*[>»→›]*\s*$/i;
   function nextChapterUrl() {
     const rel = document.querySelector('a[rel="next"][href], link[rel="next"][href]');
@@ -386,19 +412,29 @@
     return null;
   }
   async function prefetchNext() {
-    if (prefetched || !on) return;
+    if (prefetched === location.href || !on) return;
     const href = nextChapterUrl();
     if (!href || href === location.href || new URL(href).origin !== location.origin) return;
-    prefetched = true;
+    prefetched = location.href;
     try {
-      const html = await (await fetch(href, { credentials: "include" })).text();
+      const id = generation, source = location.href;
+      const response = await fetch(href, { credentials: "same-origin" });
+      if (!response.ok || new URL(response.url).origin !== location.origin || response.url === source) return;
+      const html = await response.text();
+      if (!on || id !== generation || source !== location.href) return;
       const doc = new DOMParser().parseFromString(html, "text/html");
       const urls = [];
       for (const i of doc.querySelectorAll("img")) {
         let u = null;
         for (const a of [...LAZY, "src"]) {
           const v = (i.getAttribute(a) || "").trim();
-          if (/^(https?:)?\/\//.test(v) || (a === "src" && v && !v.startsWith("data:"))) { u = new URL(v, href).href; break; }
+          if (!v || v.startsWith("#")) continue;
+          try {
+            const candidate = new URL(v, response.url);
+            if (!/^https?:$/.test(candidate.protocol)) continue;
+            u = candidate.href;
+            break;
+          } catch { continue; }
         }
         if (!u || /logo|icon|avatar|banner|ads?[/_-]|sprite|\.gif(\?|$)|\.svg(\?|$)/i.test(u)) continue;
         const w = +i.getAttribute("width") || 0;
@@ -408,7 +444,7 @@
       }
       if (urls.length) {
         console.log("[manga-tr] agla chapter pehle se:", urls.length, "pages");
-        chrome.runtime.sendMessage({ type: "prefetch", urls }).catch(() => {});
+        chrome.runtime.sendMessage({ type: "prefetch", urls, chapterUrl: response.url, source }).catch(() => {});
       }
     } catch (e) { console.warn("[manga-tr] prefetch fail", e); }
   }
@@ -448,9 +484,9 @@
         if (id !== generation) return;
         if (!cached?.image && !cached?.no_text) cached = null;
       }
-      const neighbours = !lazy && !saved && (!cached || cached.no_text || cached.spill);
+      const neighbours = !lazy && !saved && (!cached || cached.no_text || cached.spill || cached.missing_edges);
       const prev = neighbours ? stack(img, -1) : [], next = neighbours ? stack(img, 1) : [];
-      if (cached?.no_text && (prev.length || next.length)) cached = null;
+      if (needsEdges(cached, prev, next)) cached = null;
       const msg = { type: "translate", image: lazy || saved || cached ? null : canvasBase64(img), fresh: fresh.delete(img), checked: true };
       msg.prev = prev.map((n) => ({ src: n.src }));
       msg.next = next.map((n) => ({ src: n.src }));
@@ -476,6 +512,7 @@
       }
       if (res?.error && !res.retry_after) throw new Error(res.error);
       if (res?.no_text && img.isConnected && src === sourceOf(img)) {
+        trackPage(src);
         empty.set(img, src);
         tries.delete(img);
         ok = true;
@@ -503,7 +540,9 @@
         });
         img.dataset.mtDone = "1";
         const hindi = saved || "data:image/png;base64," + res.image;
-        remember(src, hindi);
+        trackPage(src);
+        originals.get(img).recheck = !!(res?.missing_edges || res?.spill);
+        if (!originals.get(img).recheck) remember(src, hindi);
         originals.get(img).hindi = hindi;
         originals.get(img).base = hindi;
         // site ka lazy-loader baad mein original wapas na laga de
@@ -558,6 +597,7 @@
     }
     originals.clear();
     recent.clear();
+    processed.clear();
   }
 
   // har 3s: poore chapter ki bachi hui images (kram queue khud sambhalti hai: upar se neeche)
@@ -632,11 +672,19 @@
     if (!on) throw Error("Turn translation on first.");
     scan();
     const url = location.href, id = generation;
-    const pending = () => active || queue.length || badges.size || gaveUp.size;
+    if (composing.size) await Promise.all([...composing]);
+    const pending = () => active || queue.length || badges.size || gaveUp.size || composing.size;
     if (pending()) throw Error("Wait for the remaining pages to finish, then save.");
     const ordered = () => [...document.images].filter(i => originals.has(i) || empty.has(i))
       .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
     const images = ordered();
+    if (processedUrl === url) {
+      const present = new Set(images.map(i => originals.get(i)?.url || empty.get(i)));
+      const missing = [...processed].filter(src => !present.has(src)).length;
+      if (missing) throw Error(missing + " previously processed page(s) missing. Load them before saving.");
+    }
+    if (images.some(i => originals.get(i)?.patchFailed))
+      throw Error("A split bubble failed to load. Retry the affected page before saving.");
     if (!images.length) throw Error("No pages found. Load the chapter first.");
     const snapshot = images.map(i => originals.get(i)?.hindi || empty.get(i));
     const pages = [];
