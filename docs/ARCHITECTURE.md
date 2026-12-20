@@ -1,4 +1,4 @@
-# Manga Translator architecture · v2.12.0
+# Manga Translator architecture · v2.13.0
 
 [English guide](../README.md) · [Hinglish guide](../README.hinglish.md) · [Cache tests](../tests/test_cache.py)
 
@@ -66,7 +66,7 @@ sequenceDiagram
     end
 ```
 
-- In development, the observer and three-second scan defer pages below the reading window. Every 150 ms of scrolling, the reader estimates four seconds of forward movement. The lookahead starts at two viewport heights or 1,800 px, whichever is larger, and caps at 8,000 px. Deferred pages count toward chapter progress. **Translate full chapter** and **Save chapter** queue all eligible pages for the current chapter. Saving still requires completed translations.
+- The observer and three-second scan defer pages below the reading window. Every 150 ms of scrolling, the reader estimates four seconds of forward movement. The lookahead starts at two viewport heights or 1,800 px, whichever is larger, and caps at 8,000 px. Deferred pages count toward chapter progress. **Translate full chapter** and **Save chapter** queue all eligible pages for the current chapter. Saving still requires completed translations.
 - The queue sorts by vertical position and runs up to eight jobs. Replies are applied in dispatch order. A slow job checks for a saved result every eight seconds. An attempt times out after 75 seconds. The first retry keeps its place for three seconds. Subsequent retries run after 10, 25 and 45 seconds, then once a minute so a failed page cannot block the whole chapter. Provider limits have separate retry timers.
 - `MutationObserver` watches inserted images, `src`, `srcset` and common lazy attributes. `originals` tracks individual elements. `recent` keeps up to 40 HTTP(S) URLs in the current document. Turning translation off restores originals and clears this map. A new document can still use the server cache.
 - For ordinary HTTP images the content script probes the URL cache before copying the canvas. On a URL miss, the background script tries available canvas data, browser download, server download and finally a cropped screenshot when the full image is visible in the active tab.
@@ -99,7 +99,7 @@ On stitched pages, the server groups the full image before selecting bubbles by 
 
 ## 4. Webtoon strips and split bubbles
 
-In development, the three-second scan checks for newly loaded neighbours when the main queue is idle. It reuses deferred patches or requests one clipped page at a time. The old translation stays visible during repair. Each page gets up to three attempts, excluding provider cooldowns. Offline export waits for deferred patches.
+The three-second scan checks for newly loaded neighbours when the main queue is idle. It reuses deferred patches or requests one clipped page at a time. The old translation stays visible during repair. Each page gets up to three attempts, excluding provider cooldowns. Offline export waits for deferred patches.
 
 The v2.12.0 server was tested with the saved 1,280 × 27,360 webtoon split at rows 1670, 3650, 5890, 8510, 12000, 15500, 17540, 19960 and 23000. Forward and reverse cache reads matched for all ten strips, including five patches. The browser-side timing cases are covered by simulated reader tests.
 
@@ -147,7 +147,7 @@ The renderer estimates row heights from a balanced wrap and measures continuous 
 
 Selective retries can include a speaker, listener, delivery style and one nearby accepted Hindi line on each side. The search stays within two positions on the same page and stops at narration. It skips flagged lines and sound effects. Context is attached to the renumbered retry target and never becomes a separate translation request. The final dialogue history records known speaker and listener pairs. Thoughts and narration omit the listener. Temporary retry context is not persisted.
 
-Before translation, the development English PaddleOCR path retains each detected contour’s oriented rectangle. For recognition scores below 0.90, it retries up to four elongated lines tilted 8–55 degrees per recognition call in one CPU batch. It requires a score of at least 0.80, an improvement of at least 0.04 and at least 85% of the original letter count. This preserves the original page boxes and does not run detection again. It cannot recover a line with no detected contour. Tests use local models when available and allow an omitted final exclamation mark.
+Before translation, the English PaddleOCR path retains each detected contour’s oriented rectangle. For recognition scores below 0.90, it retries up to four elongated lines tilted 8–55 degrees per recognition call in one CPU batch. It requires a score of at least 0.80, an improvement of at least 0.04 and at least 85% of the original letter count. This preserves the original page boxes and does not run detection again. It cannot recover a line with no detected contour. Tests use local models when available and allow an omitted final exclamation mark.
 
 Gemini and Groq share one selective retry for missing or damaged text and dialogue checks. Rules cover a small set of English negative commands, Hindi first-person agreement and specific formal apologies and offers. Known character gender takes priority over line metadata. The retry includes correction hints and the affected page images when vision is enabled. A failed correction keeps the initial wording except for corrupt output and detected reversed commands, which are suppressed. These checks do not validate general semantic accuracy.
 
@@ -209,7 +209,7 @@ A Gemini key may be temporarily unavailable while another key remains usable. Th
 
 ## 7. Cache keys and recovery
 
-The development editor stores source text, Hindi, style marks, geometry, a mask of changed pixels, original pixels under that mask and original stitched margins inside the compressed page record. This increases disk usage. The server removes this data from normal translation responses and the RAM cache. The extension sends the URL, language choice, revision and changed line indexes to the local server. A stale revision fails without writing. The renderer reconstructs the original, redraws locally, rebuilds split-bubble patches and atomically replaces the page record. URL aliases of that record share edits. Offline library snapshots are independent. Explicit retranslation, a changed page key or clearing the cache can supersede a correction.
+The editor stores source text, Hindi, style marks, geometry, a mask of changed pixels, original pixels under that mask and original stitched margins inside the compressed page record. This increases disk usage. The server removes this data from normal translation responses and the RAM cache. The extension sends the URL, language choice, revision and changed line indexes to the local server. A stale revision fails without writing. The renderer reconstructs the original, redraws locally, rebuilds split-bubble patches and atomically replaces the page record. URL aliases of that record share edits. Offline library snapshots are independent. Explicit retranslation, a changed page key or clearing the cache can supersede a correction.
 
 Before decoding, the server groups concurrent requests by the SHA-256 digest of the input bytes and the existing language, version and neighbour suffix. Each caller still saves its own URL reference. Cancelling a waiter leaves shared work running. Manual retranslation bypasses this grouping.
 
@@ -224,7 +224,7 @@ A process-local index keeps up to 1,024 byte-to-pixel digest pairs without stori
 | Legacy | MD5 of original bytes with the same language, version and context suffix | Reads older JSON pages after a pixel miss |
 | In progress | Content key | Concurrent ordinary requests can await one translation |
 
-The server keeps 20 recent **entries**, including URL aliases. Cache format `v9` is independent of app version `2.12.0`. New `p_*.json.gz` files contain gzip-compressed JSON. URL records and legacy pages use plain JSON. Successful backup, local and NLLB pages are eligible. A detector-confirmed empty standalone page stores a small no_text marker. Neighbour context overrides that marker so split bubbles can still be drawn. Errors and `skip` results are excluded.
+The server keeps 20 recent **entries**, including URL aliases. Cache format `v9` is independent of app version `2.13.0`. New `p_*.json.gz` files contain gzip-compressed JSON. URL records and legacy pages use plain JSON. Successful backup, local and NLLB pages are eligible. A detector-confirmed empty standalone page stores a small no_text marker. Neighbour context overrides that marker so split bubbles can still be drawn. Errors and `skip` results are excluded.
 
 Writes use a temporary file in the cache directory followed by atomic replacement. A permission error triggers up to three retries after 50, 200 and 500 ms. If the page write still fails, `save_failed` marks that response and a URL record can hold a full fallback copy. Disk failure can still prevent persistence. Check `server.log` for `[cache] save fail`.
 

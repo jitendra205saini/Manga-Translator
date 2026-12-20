@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.12.0-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.13.0-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -38,11 +38,11 @@ These matching crops show two cries of pain and an action label outside a bubble
 | [![UGH AH....](docs/sfx-cry-in.png)](docs/sfx-cry-in.png) | [![आह!](docs/sfx-cry-out.png)](docs/sfx-cry-out.png) |
 | [![HUG](docs/sfx-hug-in.png)](docs/sfx-hug-in.png) | [![कसकर गले लगाना](docs/sfx-hug-out.png)](docs/sfx-hug-out.png) |
 
-**Watermark check in the development source.** On the [saved webtoon strip](docs/webtoon-en.jpg), the old output put “धड़ाम!” over a site logo below the ship. The new filter excluded that logo before translation and kept all eight detected speech groups. The [saved output](docs/webtoon-hi.jpg) shows the original failure. See [how the check works](docs/ARCHITECTURE.md#sound-effects-and-site-credits).
+**Watermark check in the source.** On the [saved webtoon strip](docs/webtoon-en.jpg), the old output put “धड़ाम!” over a site logo below the ship. The new filter excluded that logo before translation and kept all eight detected speech groups. The [saved output](docs/webtoon-hi.jpg) shows the original failure. See [how the check works](docs/ARCHITECTURE.md#sound-effects-and-site-credits).
 
 ### 2. One bubble cut across two images
 
-**Development build** — If a neighbouring strip loads late, the reader can recheck a clipped page while keeping the current translation visible. Saved patches wait for the missing strip. This fix is not included in the signed v2.12.0 add-on.
+**v2.13.0** — If a neighbouring strip loads late, the reader can recheck a clipped page while keeping the current translation visible. Saved patches wait for the missing strip.
 
 | English | Hindi |
 |---|---|
@@ -102,7 +102,7 @@ Only processed images present in the tab are saved. Readers that unload pages ma
 
 ## Features
 
-### Edit Hindi dialogue (development)
+### Edit Hindi dialogue
 
 Right-click a translated image and choose **Edit Hindi translation**. Compare the detected source with the Hindi, change a line and choose **Save changes**. Clear a field to restore the original lettering. The local renderer redraws the page without an AI request.
 
@@ -110,11 +110,11 @@ Corrections stay in this PC’s translation cache across refreshes and restarts.
 
 ### Reading and translation
 
-- **Adaptive preloading (development)** — The reader queues more pages as you scroll faster. Choose **Translate full chapter** in the popup to queue all detected pages immediately. The next chapter waits until you approach the end of this one.
+- **Adaptive preloading** — The reader queues more pages as you scroll faster. Choose **Translate full chapter** in the popup to queue all detected pages immediately. The next chapter waits until you approach the end of this one.
 
-- **Short replies (development)** — When Gemini or Groq retries a line, it can see nearby accepted Hindi dialogue and who is speaking to whom. In a synthetic Gemini test, “Great.” became “बहुत बढ़िया!” after a match win and “वाह, कमाल है...” after missing the last bus. Results vary by scene and model.
+- **Short replies** — When Gemini or Groq retries a line, it can see nearby accepted Hindi dialogue and who is speaking to whom. In a synthetic Gemini test, “Great.” became “बहुत बढ़िया!” after a match win and “वाह, कमाल है...” after missing the last bus. Results vary by scene and model.
 
-- **Tilted English text (development)** — For weak English bubble reads, PaddleOCR can straighten an individual line and try again. The original page coordinates stay unchanged. The reader keeps the first result if the second reading is less reliable or loses too many letters.
+- **Tilted English text** — For weak English bubble reads, PaddleOCR can straighten an individual line and try again. The original page coordinates stay unchanged. The reader keeps the first result if the second reading is less reliable or loses too many letters.
 
 - **Faster repeat loads** — Simultaneous requests for identical image bytes share decoding and cache lookups when language and neighbouring strips match. Manual retranslation bypasses this shortcut.
 

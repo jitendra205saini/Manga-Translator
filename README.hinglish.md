@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.12.0-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.13.0-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.hinglish.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.hinglish.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -42,7 +42,7 @@ Pehle do examples mein dard ki awaaz hai. Teesre mein HUG bubble ke bahar likha 
 
 ### 2. Aadha bubble ek image mein, aadha agli mein
 
-**Development build** — Agar pados ki strip der se load ho, toh pehle se dikh raha translation hataye bina reader kate hue bubble ko dobara check karta hai. Saved patch strip aane par lagta hai. Ye fix signed v2.12.0 mein abhi nahi hai.
+**v2.13.0** — Agar pados ki strip der se load ho, toh pehle se dikh raha translation hataye bina reader kate hue bubble ko dobara check karta hai. Saved patch strip aane par lagta hai.
 
 | Pehle · English | Baad mein · Hindi |
 |---|---|
@@ -102,7 +102,7 @@ Sirf tab mein maujood processed images save hoti hain. Purani cache ko chapter m
 
 ## Features
 
-### Hindi dialogue edit karo (development)
+### Hindi dialogue edit karo
 
 Translated image par right-click karke **Edit Hindi translation** chuno. Original text se Hindi compare karo, line sudhaaro aur **Save changes** dabao. Field khaali karne par us jagah original lettering wapas aa jaati hai. Edit ke liye AI call nahi lagti.
 
@@ -110,11 +110,11 @@ Corrections PC ke translation cache mein rehti hain aur refresh ya restart ke ba
 
 ### Reading aur translation
 
-- **Smart preloading (development)** — Tez scroll karne par reader aur pages pehle se queue karta hai. Saare detected pages ek saath queue karne ke liye popup mein **Translate full chapter** dabao. Agle chapter ki loading tab shuru hoti hai jab tum is chapter ke end ke paas pahunchte ho.
+- **Smart preloading** — Tez scroll karne par reader aur pages pehle se queue karta hai. Saare detected pages ek saath queue karne ke liye popup mein **Translate full chapter** dabao. Agle chapter ki loading tab shuru hoti hai jab tum is chapter ke end ke paas pahunchte ho.
 
-- **Chhote replies (development)** — Retry ke waqt Gemini ya Groq ko aas-paas ka Hindi dialogue aur kaun kisse baat kar raha hai, iska context milta hai. Do banaye hue scenes mein Gemini ne “Great.” ko match jeetne par “बहुत बढ़िया!” aur aakhri bus chhootne par “वाह, कमाल है...” likha. Result scene aur model par depend karta hai.
+- **Chhote replies** — Retry ke waqt Gemini ya Groq ko aas-paas ka Hindi dialogue aur kaun kisse baat kar raha hai, iska context milta hai. Do banaye hue scenes mein Gemini ne “Great.” ko match jeetne par “बहुत बढ़िया!” aur aakhri bus chhootne par “वाह, कमाल है...” likha. Result scene aur model par depend karta hai.
 
-- **Tircha English text (development)** — Agar bubble ka text saaf nahi padha gaya, toh PaddleOCR sirf tirchi line ko seedha karke dobara padh sakta hai. Page par text ki position wahi rehti hai. Agar doosri reading weak ho ya kaafi letters chhoot jaayen, toh pehli reading rakhi jaati hai.
+- **Tircha English text** — Agar bubble ka text saaf nahi padha gaya, toh PaddleOCR sirf tirchi line ko seedha karke dobara padh sakta hai. Page par text ki position wahi rehti hai. Agar doosri reading weak ho ya kaafi letters chhoot jaayen, toh pehli reading rakhi jaati hai.
 
 - **Repeat loading** — Agar same image ki requests ek saath aati hain aur language aur aas-paas ki strips bhi same hain, toh image ek baar decode hoti hai. Manual retranslate par fresh processing hoti hai.
 
