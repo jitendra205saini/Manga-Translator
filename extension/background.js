@@ -260,7 +260,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (!/^https?:\/\//i.test(u)) continue;
         const current = await chrome.tabs.get(tab.id);
         if (current.url !== msg.source || !(await isOn(tab.id))) break;
-        await handleTranslate({ src: u, url: u }, { ...current, url: chapter.href, active: false });
+        const result = await handleTranslate({ src: u, url: u }, { ...current, url: chapter.href, active: false });
+        if (result?.retry_after || result?.provider === "skip" || result?.error) break;
       }
     })().catch(e => console.warn("[manga-tr] prefetch stopped", e));
     sendResponse({ ok: true });

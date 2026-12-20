@@ -4,7 +4,37 @@
 
   const MIN_W = 400;
   const MIN_H = 300;
-  const AHEAD = 4000;          // screen se itne px aage tak ke pages pehle se translate
+  const AHEAD = 8000; // upper bound for fast forward scrolling
+  const deferredPages = new Set();
+  let wholeChapter = "", speed = 0, lastScroll = 0, lastY = 0, scrollTimer = null;
+  const chapterURL = () => location.href.split("#")[0];
+
+  function lookAhead(height, velocity) {
+    // About four seconds of motion, with at least two screens ready.
+    return Math.min(AHEAD, Math.max(1800, height * 2, velocity * 4000));
+  }
+
+  function readingScroll() {
+    if (!on || scrollTimer !== null) return;
+    scrollTimer = setTimeout(() => {
+      scrollTimer = null;
+      if (!on) return;
+      const now = Date.now(), elapsed = Math.max(1, now - lastScroll);
+      const forward = Math.max(0, scrollY - lastY);
+      speed = forward ? Math.min(2, forward / Math.min(elapsed, 350)) : 0;
+      lastScroll = now;
+      lastY = scrollY;
+      const bottom = innerHeight + lookAhead(innerHeight, speed);
+      for (const img of deferredPages) {
+        if (img.isConnected) {
+          if (img.getBoundingClientRect().top <= bottom) enqueue(img);
+        }
+        else deferredPages.delete(img);
+      }
+      maybePrefetch();
+    }, 150);
+  }
+  addEventListener("scroll", readingScroll, {passive:true});
   let on = false;
   let seen = new WeakSet();   // har image sirf ek baar
   const originals = new Map(); // OFF par wapas lagane ke liye
@@ -293,7 +323,14 @@
       empty.delete(img);
       seen.delete(img);
     }
-    if (!isCandidate(img)) return;
+    if (!isCandidate(img)) { deferredPages.delete(img); return; }
+    const velocity = Date.now() - lastScroll < 1200 ? speed : 0;
+    if (wholeChapter !== chapterURL() && !fresh.has(img) && !spills.has(img) &&
+        !tries.has(img) && img.getBoundingClientRect().top > innerHeight + lookAhead(innerHeight, velocity)) {
+      deferredPages.add(img);
+      return;
+    }
+    deferredPages.delete(img);
     seen.add(img);
     queue.push(img);
     badge(img, "wait");
@@ -385,7 +422,7 @@
         if (id !== generation) return;
         active--;
         schedulePump();
-        if (!active && !queue.length && !badges.size && !gaveUp.size && originals.size >= 3) prefetchNext();
+        maybePrefetch();
       });
     }
   }
@@ -476,6 +513,15 @@
     }
     return null;
   }
+  function maybePrefetch() {
+    if (!on || document.hidden || active || queue.length || badges.size || gaveUp.size || edgeJob ||
+        deferredPages.size || limitUntil > Date.now() || prefetched === location.href) return;
+    const pages = [...originals.keys(), ...empty.keys()].filter(img => img.isConnected);
+    if (pages.length < 3 || pages.some(img => originals.get(img)?.deferred ||
+        img.getBoundingClientRect().bottom > innerHeight * 2)) return;
+    prefetchNext();
+  }
+
   async function prefetchNext() {
     if (prefetched === location.href || !on) return;
     const href = nextChapterUrl();
@@ -668,12 +714,15 @@
   // har 3s: poore chapter ki bachi hui images (kram queue khud sambhalti hai: upar se neeche)
   let scanTimer = null;
   function scan() {
+    if (wholeChapter && wholeChapter !== chapterURL()) wholeChapter = "";
+    deferredPages.clear();
     // lazy URL download se mana (403) hua tha, ab image page par load ho gayi: is baar seedha usi se
     for (const img of empty.keys()) if (!img.isConnected) { empty.delete(img); seen.delete(img); }
     for (const img of gaveUp) if (!img.isConnected) { gaveUp.delete(img); seen.delete(img); }
     for (const img of badges.keys()) if (!img.isConnected) badge(img, null);
     document.querySelectorAll("img").forEach(enqueue);
     checkEdges();
+    maybePrefetch();
   }
 
   function watch(img) {
@@ -687,6 +736,8 @@
 
   function start() {
     if (io) return;
+    lastY = scrollY;
+    lastScroll = Date.now();
     seen = new WeakSet();
     io = new IntersectionObserver((entries) => {
       for (const e of entries) {
@@ -720,6 +771,11 @@
     if (mo) mo.disconnect();
     io = mo = null;
     clearInterval(scanTimer);
+    clearTimeout(scrollTimer);
+    scrollTimer = null;
+    speed = 0;
+    wholeChapter = "";
+    deferredPages.clear();
     generation++;
     edgeJob = null;
     active = 0;
@@ -737,6 +793,7 @@
   const library = { busy: false, message: "" };
   async function saveChapter() {
     if (!on) throw Error("Turn translation on first.");
+    wholeChapter = chapterURL();
     scan();
     const url = location.href, id = generation;
     if (composing.size) await Promise.all([...composing]);
@@ -781,6 +838,14 @@
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg.type === "wholeChapter") {
+      if (on) {
+        wholeChapter = chapterURL();
+        scan();
+      }
+      sendResponse({ok:on});
+      return;
+    }
     if (msg.type === "saveChapter") {
       if (!library.busy) {
         library.busy = true;
@@ -796,7 +861,8 @@
     }
     if (msg.type === "progress") {
       const done = [...originals.keys(), ...empty.keys()].filter(i => i.isConnected).length;
-      sendResponse({ library, done, total: done + badges.size + gaveUp.size, failed: gaveUp.size, limitMin: limitUntil > Date.now() ? Math.ceil((limitUntil - Date.now()) / 60000) : 0, limitBusy });
+      const deferred = deferredPages.size;
+      sendResponse({ library, done, deferred, total: done + badges.size + gaveUp.size + deferred, failed: gaveUp.size, limitMin: limitUntil > Date.now() ? Math.ceil((limitUntil - Date.now()) / 60000) : 0, limitBusy });
       return;
     }
     if (msg.type === "toggleOriginal") {

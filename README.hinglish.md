@@ -102,6 +102,8 @@ Sirf tab mein maujood processed images save hoti hain. Purani cache ko chapter m
 
 ## Features
 
+- **Smart preloading (development)** — Tez scroll karne par reader aur pages pehle se queue karta hai. Saare detected pages ek saath queue karne ke liye popup mein **Translate full chapter** dabao. Agle chapter ki loading tab shuru hoti hai jab tum is chapter ke end ke paas pahunchte ho.
+
 - **Chhote replies (development)** — Retry ke waqt Gemini ya Groq ko aas-paas ka Hindi dialogue aur kaun kisse baat kar raha hai, iska context milta hai. Do banaye hue scenes mein Gemini ne “Great.” ko match jeetne par “बहुत बढ़िया!” aur aakhri bus chhootne par “वाह, कमाल है...” likha. Result scene aur model par depend karta hai.
 
 - **Tircha English text (development)** — Agar bubble ka text saaf nahi padha gaya, toh PaddleOCR sirf tirchi line ko seedha karke dobara padh sakta hai. Page par text ki position wahi rehti hai. Agar doosri reading weak ho ya kaafi letters chhoot jaayen, toh pehli reading rakhi jaati hai.

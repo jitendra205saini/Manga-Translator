@@ -6,11 +6,11 @@ const test = require("node:test");
 function reader(send, probe = () => ({cached:false})) {
   const timers = new Map(), badges = new Map(), shown = [];
   const timer = (fn, ms) => { timers.set(ms, fn); return ms; };
-  const ctx = { location: {href: "https://example.org/chapter"},
+  const ctx = { location: {href: "https://example.org/chapter"}, innerHeight:800, scrollY:0,
     innerWidth: 900, window: {}, document: { images: [], querySelectorAll() { return this.images; }, addEventListener() {} }, addEventListener() {},
     console: { warn() {}, log() {} }, queueMicrotask, setTimeout: timer, setInterval: timer,
     clearTimeout: id => timers.delete(id), clearInterval: id => timers.delete(id),
-    chrome: { runtime: { onMessage: { addListener() {} },
+    chrome: { runtime: { onMessage: { addListener(fn) { ctx.message = fn; } },
       sendMessage: async msg => msg.type === "translate" ? (msg.probe ? probe(msg) : send(msg)) : msg.type.startsWith("library") ? send(msg) : null } },
     report(img, state) { if (state) badges.set(img, state); else badges.delete(img); }
   };
@@ -18,13 +18,13 @@ function reader(send, probe = () => ({cached:false})) {
     on = true; badge = report; canvasBase64 = () => "png"; stack = (img,dir) => img.stack?.[dir] || [];
     window.scan = scan;
     const prefetch = prefetchNext;
-    prefetchNext = () => {}; window.api = { prefetch, addSpills, spills, originals, enqueue, stop, empty, saveChapter, library, composing, needsEdges, doc:document };
+    prefetchNext = () => { window.next = true; }; window.api = { prefetch, readingScroll, lookAhead, addSpills, spills, originals, enqueue, stop, empty, saveChapter, library, composing, needsEdges, doc:document };
   })();`);
   vm.runInNewContext(code, ctx);
   function image(n) {
     let src = "https://example.org/" + n;
     return { complete: true, naturalWidth: 500, naturalHeight: 600, dataset: {},
-      isConnected: true, getBoundingClientRect: () => ({ width: 500, top: n * 600 }),
+      isConnected: true, getBoundingClientRect: () => ({ width: 500, top: n * 600 - ctx.scrollY, bottom:(n+1)*600-ctx.scrollY }),
       get src() { return src; }, set src(v) { src = v; if (v.startsWith("data:")) shown.push(n); },
       getAttribute(k) { return this[k]; }, hasAttribute() { return false; },
       removeAttribute() {}, closest() { return null; } };
@@ -176,6 +176,22 @@ test("prefetch uses destination chapter and stops after tab navigation", async (
   assert.equal(calls[0].cacheOnly,true);
 });
 
+test("next chapter preloading stops on the first provider cooldown", async () => {
+  const source = "https://reader.example/a";
+  let listener, calls = 0;
+  const event = {addListener() {}};
+  const chrome = {commands:{onCommand:event}, tabs:{onUpdated:event,onRemoved:event,
+    get:async () => ({id:1,url:source})}, contextMenus:{onClicked:event},
+    runtime:{onInstalled:event,onStartup:event,onMessage:{addListener(fn){listener=fn;}}}};
+  vm.runInNewContext(fs.readFileSync("extension/background.js","utf8") + `
+    isOn=async()=>true; handleTranslate=async()=>cooldown();
+  `, {chrome, URL, console, cooldown(){calls++; return {retry_after:60};}});
+  listener({type:"prefetch", source, chapterUrl:"https://reader.example/b",
+            urls:[source+"/1",source+"/2"]}, {tab:{id:1,url:source}}, ()=>{});
+  await tick();
+  assert.equal(calls,1);
+});
+
 test("reverse replies display top to bottom and blank pages clear", async () => {
   const pending = new Map();
   const r = reader(msg => new Promise(resolve => pending.set(+msg.url.split("/").pop(), resolve)));
@@ -239,11 +255,50 @@ test("a transient failure on page one keeps page two in order", async () => {
   assert.deepEqual(r.shown, [1, 2]);
 });
 
+test("reading speed widens the window without probing the whole chapter", async () => {
+  let probes = 0;
+  const r = reader(() => ({image:"page"}), () => { probes++; return {cached:false}; });
+  r.doc.images = Array.from({length:25}, (_,i) => r.image(25-i));
+  r.scan();
+  await tick();
+  assert.deepEqual(r.shown, [1,2,3,4]);
+  assert.equal(probes, 4);
+  r.ctx.message({type:"progress"}, null, p => {
+    assert.equal(p.total, 25);
+    assert.equal(p.deferred, 21);
+  });
+  assert.equal(r.lookAhead(800, .1), 1800);
+  assert.equal(r.lookAhead(800, 5), 8000);
+  r.ctx.scrollY = 800;
+  r.readingScroll();
+  r.timers.get(150)();
+  await tick();
+  assert.deepEqual(r.shown, Array.from({length:16}, (_,i) => i+1));
+  r.ctx.scrollY = 0;
+  r.readingScroll();
+  r.timers.get(150)();
+  await tick();
+  assert.equal(probes, 16);
+  assert.equal(r.ctx.window.next, undefined);
+});
+
+test("next chapter waits until the last translated page is near the viewport", async () => {
+  const r = reader(() => ({image:"page"}));
+  r.doc.images = [1,2,3].map(r.image);
+  r.scan();
+  await tick();
+  assert.equal(r.ctx.window.next, undefined);
+  r.ctx.scrollY = 1000;
+  r.scan();
+  assert.equal(r.ctx.window.next, true);
+});
+
 test("chapter longer than the worker pool drains and cached blanks need no work", async () => {
   let requests = 0;
   const r = reader(() => { requests++; return {image:"page"}; },
     msg => msg.url.endsWith("/5") ? {no_text:true} : {cached:false});
-  for (let n=25; n>0; n--) r.enqueue(r.image(n));
+  r.doc.images = Array.from({length:25}, (_,i) => r.image(25-i));
+  r.ctx.message({type:"wholeChapter"}, null, response => assert.ok(response.ok));
   await tick();
   assert.deepEqual(r.shown, Array.from({length:25}, (_,i) => i+1).filter(i=>i!==5));
   assert.equal(requests, 24);

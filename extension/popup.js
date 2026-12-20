@@ -72,6 +72,12 @@ const $ = (id) => document.getElementById(id);
   };
 
   // is chapter ki progress: kitne page ho gaye
+  $("whole").onclick = async () => {
+    try {
+      await chrome.tabs.sendMessage(tab.id, {type:"wholeChapter"});
+      await progress();
+    } catch { $("progtxt").textContent = "Reload the chapter and try again."; }
+  };
   async function progress() {
     try {
       const p = await chrome.tabs.sendMessage(tab.id, { type: "progress" });
@@ -81,6 +87,7 @@ const $ = (id) => document.getElementById(id);
       }
       if (!p || !p.total) { $("prog").style.display = "none"; return; }
       $("prog").style.display = "block";
+      $("whole").hidden = !p.deferred;
       $("progbar").style.width = Math.round(100 * p.done / p.total) + "%";
       $("progtxt").textContent = p.done >= p.total ? `Chapter done: ${p.done} pages` :
         `${p.done} / ${p.total} pages checked` + (p.limitMin ? (p.limitBusy ? ` — Google AI busy, retrying in ~${p.limitMin} min` : ` — AI free limit over, resumes in ~${p.limitMin} min`) : p.failed ? ` (${p.failed} will retry)` : "");
