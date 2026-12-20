@@ -98,6 +98,10 @@ On stitched pages, the server groups the full image before selecting bubbles by 
 
 ## 4. Webtoon strips and split bubbles
 
+In development, the three-second scan checks for newly loaded neighbours when the main queue is idle. It reuses deferred patches or requests one clipped page at a time. The old translation stays visible during repair. Each page gets up to three attempts, excluding provider cooldowns. Offline export waits for deferred patches.
+
+The v2.12.0 server was tested with the saved 1,280 × 27,360 webtoon split at rows 1670, 3650, 5890, 8510, 12000, 15500, 17540, 19960 and 23000. Forward and reverse cache reads matched for all ten strips, including five patches. The browser-side timing cases are covered by simulated reader tests.
+
 Many sites cut one long webtoon into several images. A speech bubble can then be split in two, and each half alone is unreadable. The extension finds images stacked directly above and below (width within 15%, at least half the current width overlapping horizontally, gap greater than −5 px and under 40 px) and sends them along.
 
 ```mermaid

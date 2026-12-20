@@ -42,6 +42,8 @@ Pehle do examples mein dard ki awaaz hai. Teesre mein HUG bubble ke bahar likha 
 
 ### 2. Aadha bubble ek image mein, aadha agli mein
 
+**Development build** — Agar pados ki strip der se load ho, toh pehle se dikh raha translation hataye bina reader kate hue bubble ko dobara check karta hai. Saved patch strip aane par lagta hai. Ye fix signed v2.12.0 mein abhi nahi hai.
+
 | Pehle · English | Baad mein · Hindi |
 |---|---|
 | [![COOKED THIS crosses the red cut](docs/webtoon_before.png)](docs/webtoon_before.png) | [![रुको... ये तुमने बनाया है? मेरे लिए?](docs/webtoon_after.png)](docs/webtoon_after.png) |

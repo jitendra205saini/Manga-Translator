@@ -15,7 +15,8 @@ function reader(send, probe = () => ({cached:false})) {
     report(img, state) { if (state) badges.set(img, state); else badges.delete(img); }
   };
   const code = fs.readFileSync("extension/content.js", "utf8").replace(/\}\)\(\);\s*$/, `
-    on = true; badge = report; canvasBase64 = () => "png"; stack = () => [];
+    on = true; badge = report; canvasBase64 = () => "png"; stack = (img,dir) => img.stack?.[dir] || [];
+    window.scan = scan;
     const prefetch = prefetchNext;
     prefetchNext = () => {}; window.api = { prefetch, addSpills, spills, originals, enqueue, stop, empty, saveChapter, library, composing, needsEdges, doc:document };
   })();`);
@@ -28,7 +29,7 @@ function reader(send, probe = () => ({cached:false})) {
       getAttribute(k) { return this[k]; }, hasAttribute() { return false; },
       removeAttribute() {}, closest() { return null; } };
   }
-  return { ...ctx.window.api, ctx, timers, badges, shown, image };
+  return { ...ctx.window.api, scan:ctx.window.scan, ctx, timers, badges, shown, image };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -49,6 +50,79 @@ test("relative lazy images use the final same-origin chapter URL", async () => {
   assert.equal(message.chapterUrl, "https://example.org/books/b/");
   assert.equal(message.urls[0], "https://example.org/books/b/01.jpg");
   assert.equal(message.source, r.ctx.location.href);
+});
+
+test("late neighbour repairs a clipped page once without clearing its translation", async () => {
+  let release, count = 0;
+  const r = reader(msg => {
+    count++;
+    assert.equal(msg.src, "https://example.org/1");
+    assert.equal(msg.next[0].src, "https://example.org/2");
+    return new Promise(resolve => { release = resolve; });
+  }, () => ({image:"partial", missing_edges:["next"]}));
+  r.ctx.URL = URL;
+  const owner = r.image(1), target = r.image(2);
+  r.enqueue(owner);
+  await tick();
+  r.scan();
+  assert.equal(count, 0);
+  owner.stack = {1:[{img:target, src:target.src, w:500, h:600}]};
+  r.scan(); r.scan();
+  assert.match(owner.src, /partial$/);
+  assert.equal(count, 1);
+  release({image:"whole", ctx:[0,1], spill:[{dir:"next", patch:"piece", rects:[]}]});
+  await tick();
+  r.scan();
+  assert.equal(count, 1);
+  assert.match(owner.src, /whole$/);
+  assert.ok(r.spills.get(target).has(owner));
+});
+
+test("rate limited seam repair keeps the visible page and the retry budget", async () => {
+  let calls = 0;
+  const r = reader(() => { calls++; return {retry_after:60, busy:true}; },
+                   () => ({image:"partial", missing_edges:["next"]}));
+  const owner = r.image(1), target = r.image(2);
+  r.enqueue(owner);
+  await tick();
+  owner.stack = {1:[{img:target, src:target.src, w:500, h:600}]};
+  r.scan();
+  await tick();
+  r.scan();
+  assert.equal(calls, 1);
+  assert.equal(r.originals.get(owner).edgeAttempts, 0);
+  assert.match(owner.src, /partial$/);
+});
+
+test("a delayed edge reply cannot overwrite a different chapter", async () => {
+  let release;
+  const r = reader(() => new Promise(resolve => { release = resolve; }),
+                   () => ({image:"first", missing_edges:["next"]}));
+  const owner = r.image(1), target = r.image(2);
+  r.enqueue(owner);
+  await tick();
+  owner.stack = {1:[{img:target, src:target.src, w:500, h:600}]};
+  r.scan();
+  r.ctx.location.href += "-2";
+  release({image:"stale"});
+  await tick();
+  assert.match(owner.src, /first$/);
+});
+
+test("cached patch waits for a lazy strip without a second translation", async () => {
+  let requests = 0;
+  const r = reader(() => {requests++;}, () => ({
+    image:"whole", ctx:[0,1], spill:[{dir:"next", patch:"piece", rects:[]}]
+  }));
+  const owner = r.image(1), target = r.image(2);
+  r.enqueue(owner);
+  await tick();
+  assert.ok(r.originals.get(owner).deferred);
+  await assert.rejects(r.saveChapter(), /remaining pages/);
+  owner.stack = {1:[{img:target, src:target.src, w:500, h:600}]};
+  r.scan();
+  assert.ok(r.spills.get(target).has(owner));
+  assert.equal(requests, 0);
 });
 
 test("only a newly available clipped side invalidates a cached page", () => {

@@ -73,7 +73,7 @@
   }
   function origSrc(nb) {
     const o = originals.get(nb);
-    const s = o ? o.src : nb.currentSrc || nb.src;
+    const s = o ? o.url || o.src : nb.currentSrc || nb.src;
     try { return new URL(s, location.href).href; } catch (e) { return null; }
   }
   function stack(img, dir) {
@@ -123,6 +123,12 @@
     }
     for (const t of touched) {
       if (spills.has(t)) {
+        // An earlier standalone no-text result has no drawable base yet.
+        if (empty.has(t)) {
+          empty.delete(t);
+          seen.delete(t);
+          enqueue(t);
+        }
         compose(t);
         continue;
       }
@@ -138,6 +144,65 @@
   }
   const loadImg = (u) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = u; });
   const composing = new Set();
+  let edgeJob = null;
+
+  function recordEdges(o, res, prev, next) {
+    o.missing = res?.missing_edges || [];
+    o.recheck = !!(o.missing.length || res?.spill?.length);
+    o.deferred = res?.spill?.some(sp => {
+      const side = sp.dir === "prev" ? 0 : 1;
+      return (side ? next : prev).length < res.ctx?.[side];
+    }) ? {spill: res.spill, ctx: res.ctx} : null;
+  }
+
+  // A lazy neighbour can arrive after the owner is already marked mtDone.
+  // Keep the visible translation until a better stitched result is ready.
+  function checkEdges() {
+    if (!on || edgeJob || active || queue.length) return;
+    for (const [img, o] of originals) {
+      if (!img.isConnected || !img.complete || (!o.deferred && !o.missing?.length)) continue;
+      const prev = stack(img, -1), next = stack(img, 1);
+      if (o.deferred) {
+        const pending = o.deferred;
+        recordEdges(o, {...pending, missing_edges:o.missing}, prev, next);
+        if (!o.deferred) addSpills(pending, img, prev, next);
+      }
+      if (o.deferred || !needsEdges({missing_edges:o.missing}, prev, next) || !/^https?:/.test(o.url) ||
+          limitUntil > Date.now() || o.edgeAfter > Date.now() || o.edgeAttempts >= 3) continue;
+      const id = generation, chapter = location.href;
+      o.edgeAttempts = (o.edgeAttempts || 0) + 1;
+      o.edgeAfter = Date.now() + 10000 * o.edgeAttempts;
+      const refs = list => list.map(n => ({src:n.src}));
+      const msg = {type:"translate", url:o.url, src:o.url, checked:true,
+                   prev:refs(prev), next:refs(next)};
+      const job = requestPage(msg, img, id).then(res => {
+        if (generation !== id || location.href !== chapter || originals.get(img) !== o || !img.isConnected) return;
+        if (res?.retry_after > 0) {
+          o.edgeAttempts--;
+          o.edgeAfter = Date.now() + res.retry_after * 1000;
+          limitUntil = Math.max(limitUntil, o.edgeAfter);
+          limitBusy = !!res.busy;
+          return;
+        }
+        if (!res?.image || res.error || res.provider === "skip" || needsEdges(res, prev, next)) return;
+        if (img.src !== o.hindi && img.src !== o.originalUrl && img.src !== o.url) return;
+        if ([...prev, ...next].some(n => !n.img.isConnected || origSrc(n.img) !== n.src)) return;
+        o.tok = (o.tok || 0) + 1;
+        o.hindi = o.base = "data:image/png;base64," + res.image;
+        recordEdges(o, res, prev, next);
+        o.edgeAttempts = 0;
+        if (!o.recheck) remember(o.url, o.base);
+        for (const a in o.lazyAttrs) img.setAttribute(a, o.base);
+        if (!showOriginal) img.src = o.base;
+        addSpills(res, img, prev, next);
+        compose(img);
+      }).catch(e => console.warn("[manga-tr] edge retry", e)).finally(() => {
+        if (edgeJob === job) edgeJob = null;
+      });
+      edgeJob = job;
+      return;
+    }
+  }
   function compose(t) {
     if (!spills.has(t) || !originals.has(t)) return;
     const job = drawSpills(t);
@@ -541,7 +606,7 @@
         img.dataset.mtDone = "1";
         const hindi = saved || "data:image/png;base64," + res.image;
         trackPage(src);
-        originals.get(img).recheck = !!(res?.missing_edges || res?.spill);
+        recordEdges(originals.get(img), res, prev, next);
         if (!originals.get(img).recheck) remember(src, hindi);
         originals.get(img).hindi = hindi;
         originals.get(img).base = hindi;
@@ -608,6 +673,7 @@
     for (const img of gaveUp) if (!img.isConnected) { gaveUp.delete(img); seen.delete(img); }
     for (const img of badges.keys()) if (!img.isConnected) badge(img, null);
     document.querySelectorAll("img").forEach(enqueue);
+    checkEdges();
   }
 
   function watch(img) {
@@ -655,6 +721,7 @@
     io = mo = null;
     clearInterval(scanTimer);
     generation++;
+    edgeJob = null;
     active = 0;
     tail = Promise.resolve();
     tries = new WeakMap();
@@ -673,7 +740,8 @@
     scan();
     const url = location.href, id = generation;
     if (composing.size) await Promise.all([...composing]);
-    const pending = () => active || queue.length || badges.size || gaveUp.size || composing.size;
+    const pending = () => edgeJob || active || queue.length || badges.size || gaveUp.size || composing.size ||
+      [...originals].some(([img, o]) => img.isConnected && o.deferred);
     if (pending()) throw Error("Wait for the remaining pages to finish, then save.");
     const ordered = () => [...document.images].filter(i => originals.has(i) || empty.has(i))
       .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
@@ -683,7 +751,7 @@
       const missing = [...processed].filter(src => !present.has(src)).length;
       if (missing) throw Error(missing + " previously processed page(s) missing. Load them before saving.");
     }
-    if (images.some(i => originals.get(i)?.patchFailed))
+    if (images.some(i => originals.get(i)?.patchFailed || (empty.has(i) && spills.has(i))))
       throw Error("A split bubble failed to load. Retry the affected page before saving.");
     if (!images.length) throw Error("No pages found. Load the chapter first.");
     const snapshot = images.map(i => originals.get(i)?.hindi || empty.get(i));

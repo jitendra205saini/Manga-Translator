@@ -42,6 +42,8 @@ These matching crops show two cries of pain and an action label outside a bubble
 
 ### 2. One bubble cut across two images
 
+**Development build** — If a neighbouring strip loads late, the reader can recheck a clipped page while keeping the current translation visible. Saved patches wait for the missing strip. This fix is not included in the signed v2.12.0 add-on.
+
 | English | Hindi |
 |---|---|
 | [![COOKED THIS crosses the red cut](docs/webtoon_before.png)](docs/webtoon_before.png) | [![रुको... ये तुमने बनाया है? मेरे लिए?](docs/webtoon_after.png)](docs/webtoon_after.png) |
