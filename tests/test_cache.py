@@ -49,6 +49,43 @@ class CropTests(unittest.TestCase):
         self.assertEqual(groups[-1]["text"], "")
 
 
+class ArtworkTests(unittest.IsolatedAsyncioTestCase):
+    async def test_saved_strip_logo_with_unreadable_ocr(self):
+        # Two real detector boxes on the saved strip. The second was mistaken
+        # for a sound when its OCR was empty. Use the same pixels for a known
+        # sound control to ensure visual similarity alone cannot override it.
+        with Image.open(ROOT / "docs/webtoon-en.jpg") as source:
+            image = source.crop((600, 18400, 1260, 21200))
+        logo = dict(kind="free", text="MAMHvus.com", box=(77, 2677, 458, 2762))
+        unreadable = dict(kind="free", text="", box=(231, 67, 599, 163))
+        sound = dict(unreadable, text="BOOM!")
+        speech = dict(logo, speech=True)
+        with patch.object(tr, "_ocr", new=AsyncMock(return_value=[])):
+            kept = await tr._screen_artwork(image, [logo, unreadable, sound, speech], "en")
+        self.assertEqual(kept, [sound, speech])
+
+    async def test_targeted_ocr_budget_and_conservative_recovery(self):
+        groups = [dict(kind="free", text="", box=(0, i*40, 190, i*40+32)) for i in range(4)]
+        scan = AsyncMock(side_effect=[[{"text": "Support the translation team"}],
+                                     [{"text": "SFX: BEEEEP!"}], RuntimeError("offline")])
+        with patch.object(tr, "_ocr", scan):
+            kept = await tr._screen_artwork(Image.new("RGB", (200, 170)), groups, "en")
+        self.assertEqual(scan.await_count, 3)
+        self.assertEqual([g["text"] for g in kept], ["SFX: BEEEEP!", "", ""])
+
+    def test_sound_variants_and_dialogue(self):
+        import llm
+        with patch.object(tr, "llm", llm):
+            for word, hi in [("SFX: rumbling", "गड़गड़!"), ("BOOOOM!!", "धड़ाम!"),
+                             ("BEEEEP...", "बीप!"), ("SPLAAASH", "छपाक!")]:
+                g = dict(kind="free", text=word)
+                self.assertEqual(tr._sound_fallback(g, word), llm.SFX_MARK + hi)
+                self.assertEqual(tr._sound_fallback(dict(g, speech=True), ""), "")
+            for word in ["HUG", "NOD", "TURN HEAD", "Knock on the door", "Listen, to"]:
+                self.assertFalse(tr._credit(word))
+                self.assertEqual(tr._sound_fallback(dict(kind="free", text=word), ""), "")
+
+
 class SeamTests(unittest.TestCase):
     def test_cache_rechecks_only_unseen_edges(self):
         hit = {"image": "partial", "missing_edges": ["prev"]}

@@ -38,6 +38,8 @@ These matching crops show two cries of pain and an action label outside a bubble
 | [![UGH AH....](docs/sfx-cry-in.png)](docs/sfx-cry-in.png) | [![आह!](docs/sfx-cry-out.png)](docs/sfx-cry-out.png) |
 | [![HUG](docs/sfx-hug-in.png)](docs/sfx-hug-in.png) | [![कसकर गले लगाना](docs/sfx-hug-out.png)](docs/sfx-hug-out.png) |
 
+**Watermark check in the development source.** On the [saved webtoon strip](docs/webtoon-en.jpg), the old output put “धड़ाम!” over a site logo below the ship. The new filter excluded that logo before translation and kept all eight detected speech groups. The [saved output](docs/webtoon-hi.jpg) shows the original failure. See [how the check works](docs/ARCHITECTURE.md#sound-effects-and-site-credits).
+
 ### 2. One bubble cut across two images
 
 | English | Hindi |

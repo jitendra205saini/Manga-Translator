@@ -122,7 +122,13 @@ The browser collects up to four loaded HTTP(S) images on each side, stopping onc
 
 Each strip uses the detected centre to decide which bubbles to translate. Different detections on adjacent strips can still disagree. Patches can arrive before or after the neighbour itself is translated; `content.js` keeps them and redraws the neighbour whenever either side changes. Thin strips between pages (40 px and up) are translated too, because a bubble can sit right on them.
 
-For English artwork outside bubbles, eight standalone sound words have a Hindi fallback when the provider returns blank or repeats the source. Existing Hindi is preserved.
+### Sound effects and site credits
+
+Before erasure or translation, the server checks free-standing text for domain names and scan credits. A readable domain can serve as a visual reference for similarly sized boxes on the same stitched image. The filter compares edge patterns with normalized correlation (threshold 0.60). It excludes detected speech and known sound words from visual matching. It can retry English OCR on up to three wide, unreadable regions. A failed retry leaves the region available to the translator.
+
+For English artwork outside bubbles, 16 standalone sound words have a Hindi fallback when the provider returns blank or repeats the source. The matcher accepts an SFX prefix and stretched vowels. Existing Hindi is preserved. The prompt distinguishes action labels from audible effects. This stage needs a detected box and cannot recover every stylised sound.
+
+In an offline check of [the saved webtoon](webtoon-en.jpg), six free-text credit or logo boxes were excluded, including the unreadable watermark below the ship. All eight detected speech groups remained. This is one example, not an accuracy estimate. Existing cached pages require a manual retry to use the new filter.
 
 ### Hindi lettering
 

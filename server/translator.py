@@ -254,6 +254,7 @@ def ml_groups(img, lines, lang, dets=None, allow_ja=True):
                 bbox = max(cands, key=lambda b: (round(_overlap_frac(box, b), 2), -_area(b)))
         th = statistics.median([_thick(l["box"]) for l in mine]) if mine else             max(16, min(40, min(box[2] - box[0], box[3] - box[1]) / 3))
         groups.append({"lines": mine, "text": text, "box": box, "bbox": bbox,
+                       "speech": d["label"] == "text_bubble",
                        "kind": "bubble" if bbox else "free", "vertical": False, "thickness": th})
     if lang not in CJK_LANGS:
         # detector ke text box se chhooti OCR line (bubble ki beech wali line): warna na mitti na translate hoti.
@@ -719,15 +720,112 @@ def _expand_seam(page, stitched, dets, prev_raws, next_raws):
 
 
 _SOUNDS = {"BOOM": "धड़ाम!", "BANG": "धाँय!", "THUD": "धप्प!", "WHAM": "धड़ाम!",
-           "WHOOSH": "फूँऽ!", "SPLASH": "छपाक!", "CLANG": "टनन्!", "SMACK": "चटाक!"}
+           "WHOOSH": "फूँऽ!", "SPLASH": "छपाक!", "CLANG": "टनन्!", "SMACK": "चटाक!",
+           "SWOOSH": "सर्र!", "BEEP": "बीप!", "DING": "टिंग!", "THUMP": "धप!",
+           "CLINK": "खनक!", "RUMBLING": "गड़गड़!", "BUZZ": "भन्न!", "KNOCK": "खट!"}
+
+
+def _sound_key(text):
+    word = re.sub(r"^SFX\s*[:：-]\s*", "", (text or "").strip().upper()).rstrip("!.…")
+    if word in _SOUNDS:
+        return word
+    # Stretching a vowel is common in drawn sounds. Only accept known words.
+    if re.fullmatch(r"[A-Z]{3,32}", word):
+        short = re.sub(r"([AEIOU])\1{2,}", r"\1\1", word)
+        if short in _SOUNDS:
+            return short
+        short = re.sub(r"([AEIOU])\1+", r"\1", word)
+        if short in _SOUNDS:
+            return short
+    return ""
+
+
+_DOMAIN = re.compile(r"(?:https?://)?(?:www\.)?[\w-]{3,}(?:\.[\w-]+)*"
+                     r"\.(?:com|net|org|io|to|xyz)(?:/[\w./-]*)?", re.I)
+_CREDIT = re.compile(r"\b(?:support (?:our|the) translation team|"
+                     r"read (?:this )?(?:manga|manhua|manhwa) (?:at|on) \S+\.\w+|"
+                     r"translated by .{1,35}scans)\b", re.I)
+
+
+def _artwork(g):
+    return g.get("kind") == "free" and not g.get("bbox") and not g.get("speech")
+
+
+def _credit(text):
+    text = " ".join((text or "").split()).strip("'\"! .")
+    return bool(_DOMAIN.fullmatch(text) or _CREDIT.search(text))
+
+
+def _logo_matches(img, groups):
+    """Compare only nearby-sized free text with a confirmed domain on this image."""
+    import cv2
+    import numpy as np
+    anchors = [g for g in groups if _DOMAIN.fullmatch((g.get("text") or "").strip("'\"! ."))][:6]
+    if not anchors:
+        return set()
+    def edges(box):
+        x, y, r, b = box
+        crop = img.crop((x - 26, y - 24, r + 26, b + 24))
+        return cv2.Canny(np.asarray(crop.convert("L")), 55, 145)
+
+    matched = set()
+    for anchor in anchors:
+        x, y, r, b = anchor["box"]
+        w, h = r - x, b - y
+        if not (80 <= w <= 1200 and 32 <= h <= 240 and w >= 2 * h):
+            continue
+        template = edges(anchor["box"])[35:-35, 43:-43]
+        if np.count_nonzero(template) < 80:
+            continue
+        for g in groups:
+            a, t, right, bottom = g["box"]
+            if (id(g) in matched or abs(t - y) < h or abs(right - a - w) > 24
+                    or abs(bottom - t - h) > 16 or _sound_key(g.get("text"))):
+                continue
+            score = cv2.matchTemplate(edges(g["box"]), template, cv2.TM_CCORR_NORMED)
+            if score.max() >= .60:
+                matched.add(id(g))
+    return matched
+
+
+async def _screen_artwork(img, groups, lang):
+    """Exclude credits before inpainting and AI. Never suppress a speech bubble."""
+    free = [g for g in groups if _artwork(g)]
+    if not free:
+        return groups
+    blocked = {id(g) for g in free if _credit(g.get("text"))}
+    if blocked and len(free) > len(blocked):
+        blocked.update(await asyncio.to_thread(_logo_matches, img, free))
+    budget = 3
+    for g in free:
+        if not budget:
+            break
+        x, y, r, b = g["box"]
+        if id(g) in blocked or (g.get("text") or "").strip():
+            continue
+        if not (2 * (b - y) <= r - x <= 1600 and 12 <= b - y <= 240):
+            continue
+        budget -= 1
+        crop = img.crop((max(0, x-10), max(0, y-10), min(img.width, r+10), min(img.height, b+10)))
+        try:
+            lines = await _ocr(crop, "en") or []
+        except Exception:
+            continue
+        text = " ".join(line["text"] for line in lines)
+        if _credit(text):
+            blocked.add(id(g))
+        elif lang == "en" and _sound_key(text):
+            g["text"] = text
+    return [g for g in groups if id(g) not in blocked]
 
 
 def _sound_fallback(group, translated):
     """Rescue standalone artwork sounds only when no Hindi was supplied."""
-    if group["kind"] != "free" or group.get("bbox"):
+    if not _artwork(group):
         return translated
-    source = (group.get("text") or "").strip().upper().rstrip("!.…")
-    if source not in _SOUNDS or llm.strip_marks(translated).strip().upper().rstrip("!.…") not in ("", source):
+    source = _sound_key(group.get("text"))
+    answer = llm.strip_marks(translated).strip().rstrip("!.…")
+    if not source or (answer and _sound_key(answer) != source):
         return translated
     return llm.SFX_MARK + _SOUNDS[source]
 
@@ -804,6 +902,10 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
                 d.pop("mocr", None)
             lang, lines = "en", (await _ocr(img, "en") or [])
             groups, lang = await asyncio.to_thread(ml_groups, img, lines, "en", dets)
+        had_groups = bool(groups)
+        groups = await _screen_artwork(img, groups, lang)
+        if had_groups and not groups and not (L or R):
+            return {"image": None, "lang": lang, "bubbles": 0, "no_text": True}
         if L or R:
             groups = _owned_groups(groups, L, own_h)
         if lang == "en" and groups:

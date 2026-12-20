@@ -347,7 +347,9 @@ Rules:
 - Fix obvious OCR mistakes using context. If a bubble/box has no real text (just art, noise, watermark), return "" for it.
 - Sound effects (SFX): give a short Hindi sound word (onomatopoeia), 1-2 words, like "धड़ाम!", "फड़फड़!", "थप!",
   "धक-धक", "सर्र!", "खट!" - never a verb or description ("फड़फड़ाना", "चलना" are wrong). Return "" if meaningless.
-  Set "sfx": true for them. Dialogue, narration and captions are NOT sfx.
+  Set "sfx": true only for audible effects. Action labels like HUG, NOD and TURN HEAD describe
+  movement: translate them briefly with "sfx": false. Keep cries inside speech bubbles as dialogue.
+  Do not invent a sound from the scene alone. If you cannot see lettering, return "".
 - "style" = how this text LOOKS / is said in the image, so the Hindi gets a matching font:
   "shout" (big / bold / jagged bubble, yelling), "whisper" (small, dotted or soft bubble), "thought" (cloud bubble,
   inner monologue, handwritten note), "narration" (rectangle caption box, signs, letters, screens),
