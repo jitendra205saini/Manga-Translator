@@ -100,6 +100,8 @@ Only processed images present in the tab are saved. Readers that unload pages ma
 
 ## Features
 
+- **Series glossary** — Gemini and Groq can reuse Hindi spellings for named powers, ranks, factions, artifacts and places. For example, if “Time Gate” was translated as “समय द्वार”, the reader can keep that name while “समय दो” in ordinary dialogue can still become “टाइम दो”. On consecutive numbered chapters, the speaker’s choice of आप, तुम or तू can carry through a chapter where the pair never meet.
+
 - **Sound effects** — Standalone lettering such as “B O O M” and “KNOCK-KNOCK” can fall back to “धड़ाम!” and “खट खट!” when Hindi is missing. Tilted effects rotate before fitting so their outlines stay inside the artwork box.
 
 - **Artwork protection** — When removing text from textured artwork, both cleanup passes limit changes to the detected lettering area plus a small margin. They also try to preserve thin dark and light strokes that cross the crop edge.

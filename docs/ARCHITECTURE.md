@@ -148,7 +148,9 @@ After name normalization, the vocabulary pass skips respectful lines, whispers, 
 
 The server shares character names and gender across a series. It stores the last eight dialogue pairs, a short summary and up to 20 speaker-to-listener forms of address for each of the 12 most recently updated chapters. The chapter key hashes the URL path and selected chapter query fields. Sites with opaque routing or per-page paths may need site-specific matching.
 
-When the URL has an explicit integer chapter or episode number, the prompt can use the preceding chapter's saved summary and forms of address. Recent dialogue stays within its own chapter. The server writes memory to a temporary file before replacing `memory.json`. Older series records retain names and gender. Existing cached images bypass prompt generation.
+When the URL has an explicit integer chapter or episode number, the prompt can use the preceding chapter's saved summary and forms of address. Each translated chapter carries forward up to 20 directional forms, with current dialogue taking priority. Recent dialogue stays within its own chapter. The server writes memory to a temporary file before replacing `memory.json`. Older series records retain names and gender. Existing cached images bypass prompt generation.
+
+Gemini and Groq may report up to three named terms per line. The server checks the source phrase against the OCR and its Hindi spelling against the same final line. It ignores marked sound effects. Each series retains up to 128 recently used entries, keeping the first accepted spelling while the entry remains stored. Up to 16 matching phrases go into the next prompt without a separate API call. The vocabulary pass protects matched Hindi terms. A different model rendering is not forcibly replaced, and unreadable OCR can prevent a match.
 
 ```mermaid
 flowchart TD

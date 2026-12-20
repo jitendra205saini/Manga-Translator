@@ -11,6 +11,50 @@ import llm
 
 
 class DialogueTests(unittest.TestCase):
+    def test_glossary_round_trip_and_series_isolation(self):
+        import json
+        cfg = {"providers": ["groq"], "groq": {"api_key": "offline"}}
+        url = "https://example.org/manga/sun/chapter-1"
+        pages = [(Image.new("RGB", (400, 500)),
+                  [{"text": "Use Time Gate!", "box": (2, 2, 20, 20)}])]
+        replies = [{"id": 1, "hi": "समय द्वार खोलो!", "terms": {"Time Gate": "समय द्वार"}},
+                   {"id": 1, "hi": "समय द्वार खोलो!"}]
+        prompts = []
+
+        def provider(cfg, prompt, *args):
+            prompts.append(prompt)
+            return json.dumps({"lines": [replies.pop(0)]})
+
+        with patch.object(llm, "load_config", return_value=cfg), patch.object(llm, "usage_bump"), \
+                patch.dict(llm.PREFS, local=False, groq=True), patch.dict(llm.PROVIDERS, groq=provider):
+            expected = ([["समय द्वार खोलो!"]], "groq")
+            self.assertEqual(llm.translate_pages(pages, "en", url), expected)
+            llm._memory = json.loads(Path(llm.MEMORY_PATH).read_text(encoding="utf8"))
+            self.assertEqual(llm.translate_pages(pages, "en", url[:-1]+"2"), expected)
+        self.assertIn('"time gate": "समय द्वार"', prompts[1])
+        key = llm.series_key(url)
+        llm.update_memory(key, None, [], terms={"time gate": "टाइम गेट"})
+        self.assertEqual(llm.get_memory(key)["terms"], {"time gate": "समय द्वार"})
+        self.assertEqual(llm.get_memory("another")["terms"], {})
+        self.assertEqual(llm.fix_names("समय दो।", key), "टाइम दो।")
+
+    def test_terms_require_matching_source_and_output(self):
+        info = {"terms": {"Moon": "चंद्र", "Blade": "तलवार", "Ghost": "भूत", "bad": 3}}
+        group = {"text": "Moonlight Blade bad"}
+        self.assertEqual(llm._line_terms(group, "चंद्र तलवार भूत", info, {}), {"blade": "तलवार"})
+        self.assertFalse(llm._line_terms(group, "तलवारें", info, {}))
+        self.assertFalse(llm._line_terms(group, llm.SFX_MARK + "तलवार", info, {}))
+        llm.update_memory("a", None, [], terms={str(i): "नाम" for i in range(150)})
+        self.assertEqual(len(llm.get_memory("a")["terms"]), 128)
+
+    def test_address_survives_silent_chapter(self):
+        llm.update_memory("a", None, [], chapter="1", addresses={"mira -> raj": "आप"})
+        llm.update_memory("a", None, [], chapter="2", previous="1")
+        self.assertEqual(llm.get_memory("a", "3", "2")["addresses"], {"mira -> raj": "आप"})
+        llm.update_memory("a", None, [], chapter="3", previous="2", addresses={"mira -> raj": "तुम"})
+        self.assertEqual(llm.get_memory("a", "4", "3")["addresses"], {"mira -> raj": "तुम"})
+        self.assertEqual(llm.get_memory("a", "2", "1")["addresses"], {"mira -> raj": "आप"})
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

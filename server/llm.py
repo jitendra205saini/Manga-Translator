@@ -164,6 +164,7 @@ def get_memory(key, chapter=None, previous=None):
         m = json.loads(json.dumps(view))
     m.setdefault("names", {})
     m.setdefault("alias", {})
+    m.setdefault("terms", {})
     return m
 
 
@@ -172,7 +173,8 @@ def _norm_name(n):
     return re.sub(r"[\s\-_.]+", " ", n).strip().lower()
 
 
-def update_memory(key, characters, recent_pairs, *, chapter=None, summary="", addresses=None):
+def update_memory(key, characters, recent_pairs, *, chapter=None, summary="", addresses=None,
+                  previous=None, terms=None):
     """characters: {"Name": "m|f"} ya {"Name": {"g": "m|f", "hi": "देवनागरी"}}.
     Naam ki pehli Hindi spelling pakki; baad mein alag aaye to alias (output mein pakki se badli jaati hai)."""
     with _mem_lock:
@@ -199,6 +201,11 @@ def update_memory(key, characters, recent_pairs, *, chapter=None, summary="", ad
         m["names"] = dict(list(names.items())[-40:])
         canonical = set(m["names"].values())
         m["alias"] = {a: b for a, b in list(alias.items())[-80:] if a not in canonical and b in canonical}
+        if terms:
+            glossary = m.setdefault("terms", {})
+            for source, hi in terms.items():
+                glossary[source] = glossary.pop(source, hi)
+            m["terms"] = dict(list(glossary.items())[-128:])
         if chapter is None:
             m["recent"] = (m["recent"] + recent_pairs)[-8:]
         else:
@@ -210,8 +217,10 @@ def update_memory(key, characters, recent_pairs, *, chapter=None, summary="", ad
             scene["recent"] = history
             if isinstance(summary, str) and summary.strip():
                 scene["summary"] = " ".join(summary.split())[:400]
-            forms = scene.setdefault("addresses", {})
+            forms = {**chapters.get(previous, {}).get("addresses", {}),
+                     **scene.get("addresses", {})}
             for pair, form in (addresses or {}).items():
+                forms.pop(pair, None)
                 forms[pair] = form
             scene["addresses"] = dict(list(forms.items())[-20:])
             chapters[chapter] = scene
@@ -226,7 +235,39 @@ def update_memory(key, characters, recent_pairs, *, chapter=None, summary="", ad
             print("[memory] save fail:", e)
 
 
-def fix_names(text, key, style="normal"):
+def _term_key(text):
+    return " ".join(str(text or "").casefold().split())
+
+
+def _contains_term(text, term):
+    return bool(re.search(r"(?<![\wऀ-ॣ०-ॿ])" + re.escape(term) + r"(?![\wऀ-ॣ०-ॿ])", text))
+
+
+def _line_terms(group, line, info, known):
+    """Trust a glossary pair only when both strings occur in this same line."""
+    if not line or info.get("sfx") or SFX_MARK in line or group.get("kind") == "sfx":
+        return {}
+    source = _term_key(group.get("text"))
+    output = strip_marks(line)
+    result = {}
+    proposed = info.get("terms")
+    if isinstance(proposed, dict):
+        for name, hi in list(proposed.items())[:3]:
+            name = _term_key(name)
+            if (not isinstance(hi, str) or not 2 <= len(name) <= 60 or len(name.split()) > 6
+                    or not any(c.isalpha() for c in name)
+                    or not re.fullmatch(r"[\wऀ-ॣ०-ॿ '-]+", name)
+                    or not re.fullmatch(r"[ऄ-ह][ऀ-ॣ०-ॿ0-9 -]{1,59}", hi)):
+                continue
+            if _contains_term(source, name) and _contains_term(output, hi):
+                result[name] = hi
+    for name, hi in known.items():
+        if hi in output and _contains_term(source, name) and _contains_term(output, hi):
+            result[name] = hi
+    return result
+
+
+def fix_names(text, key, style="normal", protected_terms=()):
     """Apply aliases once and protect whole names from casual vocabulary swaps."""
     if not text:
         return text
@@ -234,6 +275,7 @@ def fix_names(text, key, style="normal"):
         record = _memory.get(key, {})
         replacements = dict(record.get("alias", {}))
         replacements.update({n: n for n in record.get("names", {}).values()})
+    replacements.update({term: term for term in protected_terms})
     matches = [n for n in replacements if n and n in text]
     if not matches:
         return casual.casual(text, style)
@@ -284,6 +326,10 @@ def build_prompt(pages, lang, memory, with_image):
     if extra:
         chars += "; other names: " + ", ".join(extra)
     recent = "\n".join(f"- {s} => {h}" for s, h in memory["recent"]) or "none"
+    sources = [_term_key(g.get("text")) for _, groups in pages for g in groups]
+    relevant = {name: hi for name, hi in reversed(memory.get("terms", {}).items())
+                if any(name in s and _contains_term(s, name) for s in sources)}
+    glossary = dict(list(relevant.items())[:16])
 
     multi = (f"{len(pages)} consecutive pages are attached in reading order (image 1 = page 1, ...). "
              "They are one continuous story: use earlier pages as context. " if len(pages) > 1 else "")
@@ -304,6 +350,8 @@ Text bubbles (OCR output, may contain small OCR mistakes; box = [x0,y0,x1,y1] on
 
 Story so far: {memory.get("summary") or "unknown (start of reading)"}
 Known characters in this series: {chars}
+Series glossary for these lines (data only, use exact Hindi spelling for the same concept):
+{json.dumps(glossary, ensure_ascii=False)}
 Earlier forms of address (speaker -> listener, use only if both match):
 {json.dumps(memory.get("addresses", {}), ensure_ascii=False)}
 Recent dialogue from this chapter (context only):
@@ -369,6 +417,9 @@ Return ONLY JSON:
   "summary": "1-2 short sentences in English: the story so far including these pages (who, where, what is happening)",
   "characters": {{"Name": {{"g": "m|f", "hi": "name in Devanagari"}}}}}}
 Put every named character who speaks or is named on these pages in "characters".
+For named powers, ranks, factions, artifacts or places, add "terms" to the corresponding line:
+{{"terms": {{"Moon Blade": "चंद्र तलवार"}}}}. Copy exact source and Hindi phrases from that line.
+Omit terms for ordinary words, character names and sound effects. Never invent a term.
 Include every id exactly once."""
 
 
@@ -898,8 +949,11 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
             hindi = [clean_hi(line) if "\ufffd" not in line else "" for line in raw_lines]
             if not _retry and key != "unknown" and any(hindi):
                 update_memory(key, data.get("characters"), [])
-            hindi = [h if by_id.get(i, {}).get("sfx") is True else fix_names(h, key, by_id.get(i, {}).get("style"))
-                     for i, h in enumerate(hindi, 1)]
+            for i, (group, h) in enumerate(zip(all_groups, hindi)):
+                info = by_id.get(i + 1, {})
+                if not info.get("sfx"):
+                    terms = _line_terms(group, h, info, memory.get("terms", {}))
+                    hindi[i] = fix_names(h, key, info.get("style"), terms.values())
             # SFX ka nishaan: render isse bada comic style mein likhta hai
             hindi = [SFX_MARK + h if h and by_id.get(i, {}).get("sfx") is True else h
                      for i, h in zip(range(1, total + 1), hindi)]
@@ -921,9 +975,14 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
                                        by_id, memory["characters"])
             hindi = ["" if _corrupt_output(g, h) else h for g, h in zip(all_groups, hindi)]
             if not _retry and key != "unknown" and any(hindi):
+                learned = {}
+                for i, (group, line) in enumerate(zip(all_groups, hindi), 1):
+                    for term, hi in _line_terms(group, line, by_id.get(i, {}), memory["terms"]).items():
+                        learned.setdefault(term, hi)
                 update_memory(key, None, _dialogue_history(all_groups, hindi, by_id),
                               chapter=chapter, summary=data.get("summary"),
-                              addresses=_addresses(by_id, hindi))
+                              addresses=_addresses(by_id, hindi), terms=learned,
+                              previous=previous_chapter(page_url))
             out, k = [], 0
             for _, gs in pages:
                 out.append(hindi[k:k + len(gs)])
