@@ -315,6 +315,9 @@ def build_prompt(pages, lang, memory, with_image):
             item = {"id": i, "box": box, "text": t or "(OCR could not read this bubble: read it from the image)"}
             if g.get("_review"):
                 item["correction"] = g["_review"]
+            context = memory.get("retry_context", {}).get(i)
+            if context:
+                item["conversation"] = context
             if len(pages) > 1:
                 item["page"] = pno
             bubbles.append(item)
@@ -392,6 +395,11 @@ Rules:
 - Write numbers with normal digits 0-9 (not १२३).
 - Each id is a separate bubble: translate exactly that bubble's text. Never move words or half-sentences between bubbles.
 - Read the whole exchange first. Keep each line short. Preserve hesitation, restraint, irony and urgency.
+  Resolve short replies from the preceding question and the next reaction. Check who is addressing whom.
+  "Sure." agreeing to help can be "हाँ, ज़रूर।" A skeptical "Sure..." after a wild claim can be "हाँ हाँ, बिल्कुल..."
+  Only use sarcasm when the exchange supports it. If uncertain, keep the ambiguity.
+  Any "conversation" field is context only. Before/after lines already have Hindi. Never repeat them
+  in the answer. Only translate the numbered target, respecting its speaker, listener and delivery.
   "Great." after a failure can be "वाह, कमाल हो गया।" but sincere praise can be "बहुत बढ़िया!"
   A frightened whisper "Don't go..." can be "मत जाओ..." and an urgent warning "Don't go!" is "मत जाना!"
   Avoid adding slang, insults, jokes or exclamation marks that change the speaker's intent.
@@ -894,12 +902,15 @@ def provider_status():
     return out
 
 
-def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=False):
+def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=False,
+                    _retry_context=None):
     """pages = [(img, groups), ...]. Return ([hindi_list per page], provider) ya None."""
     cfg = load_config()
     key = series_key(page_url)
     chapter = chapter_key(page_url)
     memory = get_memory(key, chapter, previous_chapter(page_url)) if key != "unknown" else {"characters": {}, "recent": []}
+    if _retry and _retry_context:
+        memory["retry_context"] = _retry_context
     all_groups = [g for _, gs in pages for g in gs]
     total = len(all_groups)
 
@@ -1012,6 +1023,22 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
     return None
 
 
+def _turn(info):
+    """Keep only named participants and recognized delivery styles."""
+    turn = {}
+    style = info.get("style")
+    for role in ("speaker", "listener"):
+        name = " ".join(str(info.get(role) or "").split())
+        if len(name) <= 40 and _valid_person(_norm_name(name)):
+            turn[role] = name
+    if (style in ("thought", "narration") or not turn.get("speaker") or
+            _norm_name(turn.get("speaker")) == _norm_name(turn.get("listener"))):
+        turn.pop("listener", None)
+    if style in STYLES and style != "normal":
+        turn["style"] = style
+    return turn
+
+
 def _dialogue_history(groups, hindi, by_id):
     """Keep final spoken lines after retries, with speaker and delivery when known."""
     pairs = []
@@ -1021,10 +1048,11 @@ def _dialogue_history(groups, hindi, by_id):
         spoken = strip_marks(line).strip()
         if not source or not spoken or info.get("sfx") or SFX_MARK in line or _bad_script(line) or _still_english(line):
             continue
-        speaker = " ".join(str(info.get("speaker") or "").split())[:40]
-        if speaker.lower() in ("unknown", "none", "name or empty", "unnamed"):
-            speaker = ""
-        style = info.get("style")
+        turn = _turn(info)
+        speaker = turn.get("speaker", "")
+        if "listener" in turn:
+            speaker += " -> " + turn["listener"]
+        style = turn.get("style")
         tags = [speaker] if speaker else []
         if style in STYLES and style != "normal":
             tags.append(style)
@@ -1119,6 +1147,31 @@ def _review_reason(group, line, info, known):
     return ""
 
 
+def _retry_turn(i, start, end, groups, hindi, by_id, excluded):
+    """Find nearby accepted lines on the same page, without adding translation targets."""
+    info = by_id.get(i + 1, {})
+    if info.get("sfx") or groups[i].get("kind") == "sfx":
+        return {}
+    context = _turn(info)
+    for direction, step in (("before", -1), ("after", 1)):
+        for distance in (1, 2):
+            j = i + step * distance
+            if not start <= j < end:
+                break
+            other = by_id.get(j + 1, {})
+            line = hindi[j]
+            if other.get("style") == "narration":
+                break
+            if (j in excluded or not line or other.get("sfx") or SFX_MARK in line
+                    or groups[j].get("kind") == "sfx" or _bad_script(line) or _still_english(line)):
+                continue
+            spoken = strip_marks(line).strip()
+            if any(c.isalpha() for c in spoken):
+                context[direction] = dict(_turn(other), hi=spoken[:140])
+                break
+    return context
+
+
 def _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted=(), by_id=None, characters=None):
     """Batch questionable dialogue with missing lines in one bounded retry."""
     by_id = by_id or {}
@@ -1135,16 +1188,21 @@ def _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted=(), b
     hindi = ["" if reasons.get(i) == _KEEP_NEGATIVE or _corrupt_output(g, h) else h
              for i, (g, h) in enumerate(zip(all_groups, hindi))]
     sub, idx, k = [], [], 0
+    contexts, excluded = {}, set(miss)
     for im, gs in pages:
         mine = [i for i in miss if k <= i < k + len(gs)]
         if mine:
             sub.append((im, [dict(all_groups[i], _review=reasons[i]) if i in reasons
                              else all_groups[i] for i in mine]))
-            idx.extend(mine)
+            for i in mine:
+                idx.append(i)
+                turn = _retry_turn(i, k, k + len(gs), all_groups, hindi, by_id, excluded)
+                if turn:
+                    contexts[len(idx)] = turn
         k += len(gs)
     print(f"[reask] {len(idx)} bubble(s), {len(reasons)} quality checks")
     try:
-        res = translate_pages(sub, lang, page_url, fast, _retry=True)
+        res = translate_pages(sub, lang, page_url, fast, _retry=True, _retry_context=contexts)
     except Exception as e:
         print("[reask] fail:", e)
         return hindi
@@ -1162,7 +1220,10 @@ def _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted=(), b
         if (h and any(c.isalnum() for c in strip_marks(h)) and not _bad_script(h)
                 and not _still_english(h) and not _corrupt_output(all_groups[i], h)
                 and not _review_reason(all_groups[i], h, info, known)):
-            hindi[i] = style_mark(info.get("style")) + strip_marks(h) if i in reasons else h
+            original_style = style_mark(info.get("style"))
+            if original_style and not info.get("sfx") and SFX_MARK not in h:
+                h = original_style + strip_marks(h)
+            hindi[i] = h
     # dobara bhi galat lipi aayi to Urdu akshar Devanagari mein badlo (font mein Urdu nahi, dabbe dikhte)
     return [_fix_script(h) if _bad_script(h) else h for h in hindi]
 

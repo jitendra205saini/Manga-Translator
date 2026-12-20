@@ -11,6 +11,48 @@ import llm
 
 
 class DialogueTests(unittest.TestCase):
+    def test_short_reply_retry_gets_context_and_keeps_whisper(self):
+        import json
+        cfg = {"providers": ["groq"], "groq": {"api_key": "offline"}}
+        url = "https://example.org/manga/echo/chapter-2"
+        groups = [{"text": text, "box": (1, 2, 50, 80)}
+                  for text in ("Can you help?", "Sure.", "Thanks!")]
+        first = [{"id": 1, "speaker": "Raj", "listener": "Mira", "hi": "मदद करोगी?"},
+                 {"id": 2, "speaker": "Mira", "listener": "Raj", "style": "whisper", "hi": ""},
+                 {"id": 3, "speaker": "Raj", "hi": "थैंक्स!"}]
+        prompts = []
+
+        def provider(cfg, prompt, *args):
+            prompts.append(prompt)
+            lines = first if len(prompts) == 1 else [{"id": 1, "hi": "हाँ, ज़रूर।"}]
+            return json.dumps({"lines": lines})
+
+        with patch.object(llm, "load_config", return_value=cfg), patch.object(llm, "usage_bump"), \
+                patch.dict(llm.PREFS, local=False, groq=True), patch.dict(llm.PROVIDERS, groq=provider):
+            pages, _ = llm.translate_pages([(Image.new("RGB", (400, 500)), groups)], "en", url)
+        self.assertEqual(len(prompts), 2)
+        targets = json.loads(next(line for line in prompts[1].splitlines() if line.startswith('[{"id"')))
+        self.assertEqual([t["text"] for t in targets], ["Sure."])
+        context = targets[0]["conversation"]
+        self.assertEqual(context["before"]["hi"], "मदद करोगी?")
+        self.assertEqual(context["after"]["hi"], "थैंक्स!")
+        self.assertEqual(context["listener"], "Raj")
+        self.assertEqual(pages[0][1], llm.style_mark("whisper") + "हाँ, ज़रूर।")
+        memory = llm.get_memory(llm.series_key(url))
+        self.assertEqual(memory["recent"][1], ["[Mira -> Raj, whisper] Sure.", "हाँ, ज़रूर।"])
+        self.assertNotIn("retry_context", memory)
+
+    def test_retry_skips_sounds_rejected_lines_and_page_boundaries(self):
+        groups = [{"text": "Line"} for _ in range(6)]
+        hindi = ["दूसरा पेज", "रुको", llm.SFX_MARK + "धम!", "", "गलत", "अगला पेज"]
+        info = {4: {"speaker": "Mira", "listener": "unknown"}}
+        context = llm._retry_turn(3, 1, 5, groups, hindi, info, {3, 4})
+        self.assertEqual(context, {"speaker": "Mira", "before": {"hi": "रुको"}})
+        info[3] = {"style": "narration"}
+        self.assertEqual(llm._retry_turn(3, 1, 5, groups, hindi, info, {3, 4}), {"speaker": "Mira"})
+        self.assertEqual(llm._turn({"speaker": "Raj", "listener": "Mira", "style": "thought"}),
+                         {"speaker": "Raj", "style": "thought"})
+
     def test_glossary_round_trip_and_series_isolation(self):
         import json
         cfg = {"providers": ["groq"], "groq": {"api_key": "offline"}}

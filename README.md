@@ -102,6 +102,8 @@ Only processed images present in the tab are saved. Readers that unload pages ma
 
 ## Features
 
+- **Short replies (development)** — When Gemini or Groq retries a line, it can see nearby accepted Hindi dialogue and who is speaking to whom. In a synthetic Gemini test, “Great.” became “बहुत बढ़िया!” after a match win and “वाह, कमाल है...” after missing the last bus. Results vary by scene and model.
+
 - **Tilted English text (development)** — For weak English bubble reads, PaddleOCR can straighten an individual line and try again. The original page coordinates stay unchanged. The reader keeps the first result if the second reading is less reliable or loses too many letters.
 
 - **Faster repeat loads** — Simultaneous requests for identical image bytes share decoding and cache lookups when language and neighbouring strips match. Manual retranslation bypasses this shortcut.
