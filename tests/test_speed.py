@@ -14,6 +14,48 @@ import llm
 
 
 class SpeedTests(unittest.IsolatedAsyncioTestCase):
+    def test_tilt_retry_budget_and_original_coordinates(self):
+        import paddle_ocr as p
+        box = (5, 6, 93, 70)
+        detections = [(box, ((48, 40), (70, 16), angle), 4)
+                      for angle in (30, 0, 85, -25, 25, -20, 20, 15)]
+        first = [("GOOD", .98), ("FLAT", .65), ("UP", .72), ("", 0),
+                 ("LONG TEXT", .75), ("OK", .79), ("WAIT", .6), ("LAST", .6)]
+        retry = [("STOP", .96), ("NO", .99), ("GO", .81), ("WAIT!", .97)]
+        with patch.object(p, "_load", return_value=(None, [])), \
+                patch.object(p, "_detect", return_value=detections), \
+                patch.object(p, "_rec_batch", side_effect=[first, retry]) as read:
+            lines = p.recognize(Image.new("RGB", (100, 80)), "en")
+        self.assertEqual(len(read.call_args.args[2]), 4)
+        self.assertTrue(all(line["box"] == box for line in lines))
+        self.assertEqual([line["text"] for line in lines],
+                         ["GOOD", "FLAT", "UP", "STOP", "LONG TEXT", "OK", "WAIT!", "LAST"])
+
+    def test_tilt_retry_keeps_first_pass_on_failure(self):
+        import paddle_ocr as p
+        det = [((1, 1, 90, 50), ((45, 25), (70, 12), 20), 3)]
+        with patch.object(p, "_load", return_value=(None, [])), \
+                patch.object(p, "_detect", return_value=det), \
+                patch.object(p, "_rec_batch", side_effect=[[("READ", .7)], RuntimeError("offline")]):
+            self.assertEqual(p.recognize(Image.new("RGB", (100, 80)), "en")[0]["text"], "READ")
+
+    def test_local_comic_font_at_seven_angles(self):
+        import paddle_ocr as p
+        from PIL import ImageDraw, ImageFont
+        font = Path(p.HERE) / "fonts" / "Baloo2.ttf"
+        if not p.available("en") or not font.exists():
+            self.skipTest("Local English OCR models and Baloo 2 required")
+        page = Image.new("RGB", (440, 90), "white")
+        ImageDraw.Draw(page).text((14, 10), "WAIT FOR ME!", fill="black",
+                                  font=ImageFont.truetype(str(font), 54))
+        for angle in (-35, -20, -10, 0, 10, 20, 35):
+            with self.subTest(angle=angle):
+                sample = page.rotate(angle, expand=True, fillcolor="white",
+                                     resample=Image.Resampling.BICUBIC)
+                # The model sometimes drops the final exclamation mark at -10°.
+                text = " ".join(l["text"] for l in p.recognize(sample, "en"))
+                self.assertIn(text, ("WAIT FOR ME!", "WAIT FOR ME"))
+
     def test_paddle_input_exact_for_every_byte(self):
         import numpy as np
         import paddle_ocr
@@ -31,7 +73,7 @@ class SpeedTests(unittest.IsolatedAsyncioTestCase):
         lock = threading.Lock()
         def detect(arr):
             self.assertTrue(lock.locked())
-            return [(1, 2, 20, 21)]
+            return [((1, 2, 20, 21), ((10, 11), (18, 18), 0), 1)]
         def recognize(*args):
             self.assertFalse(lock.locked())
             return [("Hello", .9)]

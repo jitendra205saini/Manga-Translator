@@ -102,6 +102,8 @@ Sirf tab mein maujood processed images save hoti hain. Purani cache ko chapter m
 
 ## Features
 
+- **Tircha English text (development)** — Agar bubble ka text saaf nahi padha gaya, toh PaddleOCR sirf tirchi line ko seedha karke dobara padh sakta hai. Page par text ki position wahi rehti hai. Agar doosri reading weak ho ya kaafi letters chhoot jaayen, toh pehli reading rakhi jaati hai.
+
 - **Repeat loading** — Agar same image ki requests ek saath aati hain aur language aur aas-paas ki strips bhi same hain, toh image ek baar decode hoti hai. Manual retranslate par fresh processing hoti hai.
 
 - **Series glossary** — Gemini aur Groq powers, ranks, groups, items aur jagahon ke Hindi naam yaad rakh sakte hain. Jaise “Time Gate” ka naam “समय द्वार” reh sakta hai, jabki normal dialogue mein “समय दो” ko “टाइम दो” likh sakte hain. Lagataar numbered chapters mein agar do characters ek chapter mein baat nahi karte, tab bhi unka आप, तुम ya तू yaad reh sakta hai.

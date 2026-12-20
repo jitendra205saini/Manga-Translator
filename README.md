@@ -102,6 +102,8 @@ Only processed images present in the tab are saved. Readers that unload pages ma
 
 ## Features
 
+- **Tilted English text (development)** — For weak English bubble reads, PaddleOCR can straighten an individual line and try again. The original page coordinates stay unchanged. The reader keeps the first result if the second reading is less reliable or loses too many letters.
+
 - **Faster repeat loads** — Simultaneous requests for identical image bytes share decoding and cache lookups when language and neighbouring strips match. Manual retranslation bypasses this shortcut.
 
 - **Series glossary** — Gemini and Groq can reuse Hindi spellings for named powers, ranks, factions, artifacts and places. For example, if “Time Gate” was translated as “समय द्वार”, the reader can keep that name while “समय दो” in ordinary dialogue can still become “टाइम दो”. On consecutive numbered chapters, the speaker’s choice of आप, तुम or तू can carry through a chapter where the pair never meet.

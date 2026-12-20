@@ -86,7 +86,10 @@ def _detect(arr):
         # DB ka "unclip" (ratio 1.6): sikuda hua area failao, warna akshar ke upar-neeche ke stroke kat jaate (찮 -> 잖)
         pad = cv2.contourArea(c) * 1.6 / max(1.0, cv2.arcLength(c, True))
         x0, y0, x1, y1 = x0 - pad, y0 - pad, x0 + bw + pad, y0 + bh + pad
-        boxes.append((max(0, int(x0 * sx)), max(0, int(y0 * sy)), min(w, int(math.ceil(x1 * sx))), min(h, int(math.ceil(y1 * sy)))))
+        box = (max(0, int(x0 * sx)), max(0, int(y0 * sy)),
+               min(w, int(math.ceil(x1 * sx))), min(h, int(math.ceil(y1 * sy))))
+        rect = cv2.minAreaRect(c.astype(np.float32) * np.array([sx, sy], np.float32))
+        boxes.append((box, rect, pad * min(sx, sy)))
     return boxes
 
 
@@ -114,6 +117,44 @@ def _rec_batch(sess, chars, crops):
     return out
 
 
+def _straighten(arr, rect, pad):
+    """Sample a tilted word directly from the page without rotating the page."""
+    (cx, cy), (w, h), angle = rect
+    if h > w:
+        w, h, angle = h, w, angle - 90
+    angle = (angle + 90) % 180 - 90
+    if not 8 <= abs(angle) <= 55 or h < 3 or w < 1.6 * h:
+        return None
+    width, height = math.ceil(w + 2 * pad), math.ceil(h + 2 * pad)
+    scale = min(1., 1600 / width, 256 / height)
+    width, height = max(1, round(width * scale)), max(1, round(height * scale))
+    transform = cv2.getRotationMatrix2D((cx, cy), angle, scale)
+    transform[:, 2] += (width / 2 - cx, height / 2 - cy)
+    return cv2.warpAffine(arr, transform, (width, height), borderMode=cv2.BORDER_REPLICATE)
+
+
+def _retry_tilted(arr, detections, results, sess, chars):
+    crops, indexes = [], []
+    for i, (_, rect, pad) in enumerate(detections):
+        if results[i][1] >= .90:
+            continue
+        crop = _straighten(arr, rect, pad)
+        if crop is not None:
+            indexes.append(i)
+            crops.append(crop)
+            if len(crops) == 4:
+                break
+    if not crops:
+        return
+    alternatives = _rec_batch(sess, chars, crops)
+    for i, (text, score) in zip(indexes, alternatives):
+        old, confidence = results[i]
+        letters = sum(c.isascii() and c.isalpha() for c in text)
+        if (score >= max(.80, confidence + .04) and
+                letters >= max(2, .85 * sum(c.isalpha() for c in old))):
+            results[i] = text, score
+
+
 def recognize(img, lang):
     """img: PIL RGB. Lines upar se neeche."""
     global _det, _cpu_only
@@ -122,21 +163,27 @@ def recognize(img, lang):
     with _lock:
         try:
             sess, chars = _load(lang)
-            boxes = _detect(arr)
+            detections = _detect(arr)
         except Exception as e:
             if _cpu_only:
                 raise
             print("[paddle] GPU fail, CPU par:", e)
             _cpu_only, _det = True, None
             sess, chars = _load(lang)
-            boxes = _detect(arr)
+            detections = _detect(arr)
     # _load always pins recognition to CPU. Let LaMa use DirectML meanwhile.
     H, W = arr.shape[:2]
+    boxes = [item[0] for item in detections]
     crops = []
     for x0, y0, x1, y1 in boxes:
         m = max(3, int(0.15 * (y1 - y0)))
         crops.append(arr[max(0, y0 - m):min(H, y1 + m), max(0, x0 - m):min(W, x1 + m)])
     res = _rec_batch(sess, chars, crops) if crops else []
+    if lang == "en" and res:
+        try:
+            _retry_tilted(arr, detections, res, sess, chars)
+        except Exception as exc:
+            print("[paddle] tilt retry failed, keeping first pass:", exc)
     lines = [{"text": t, "box": b, "confidence": sc}
              for b, (t, sc) in zip(boxes, res) if t and sc >= 0.5]
     lines.sort(key=lambda l: (l["box"][1], l["box"][0]))

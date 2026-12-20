@@ -144,6 +144,8 @@ The renderer estimates row heights from a balanced wrap and measures continuous 
 
 ## 5. Translation providers
 
+Before translation, the development English PaddleOCR path retains each detected contour’s oriented rectangle. For recognition scores below 0.90, it retries up to four elongated lines tilted 8–55 degrees per recognition call in one CPU batch. It requires a score of at least 0.80, an improvement of at least 0.04 and at least 85% of the original letter count. This preserves the original page boxes and does not run detection again. It cannot recover a line with no detected contour. Tests use local models when available and allow an omitted final exclamation mark.
+
 Gemini and Groq share one selective retry for missing or damaged text and dialogue checks. Rules cover a small set of English negative commands, Hindi first-person agreement and specific formal apologies and offers. Known character gender takes priority over line metadata. The retry includes correction hints and the affected page images when vision is enabled. A failed correction keeps the initial wording except for corrupt output and detected reversed commands, which are suppressed. These checks do not validate general semantic accuracy.
 
 After name normalization, the vocabulary pass skips respectful lines, whispers, thoughts, narration, scary and elegant dialogue. Address memory groups inflected pronouns by speaker and listener. It ignores thoughts, narration and sound effects. Conflicting forms for the same direction within a batch leave the previous preference unchanged.
