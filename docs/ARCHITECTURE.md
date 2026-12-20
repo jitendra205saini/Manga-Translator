@@ -199,6 +199,10 @@ A Gemini key may be temporarily unavailable while another key remains usable. Th
 
 ## 7. Cache keys and recovery
 
+Before decoding, the server groups concurrent requests by the SHA-256 digest of the input bytes and the existing language, version and neighbour suffix. Each caller still saves its own URL reference. Cancelling a waiter leaves shared work running. Manual retranslation bypasses this grouping.
+
+A process-local index keeps up to 1,024 byte-to-pixel digest pairs without storing decoded images. Known inputs can look up the pixel cache before decoding. If the saved result is missing, the image is decoded again. A restart clears this index and leaves the on-disk format unchanged.
+
 | Layer | Identity | Behaviour |
 |---|---|---|
 | Document | Element or recent image URL | Restores images during scrolling |

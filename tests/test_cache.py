@@ -190,6 +190,7 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(folder.cleanup)
         tr.CACHE_DIR = folder.name
         tr._cache.clear()
+        tr._pixel_keys.clear()
         self.result = {"provider": "backup", "image": "test" * 1000, "spill": [{"dir": "prev"}]}
         original = tr._translate_page
         self.addCleanup(setattr, tr, "_translate_page", original)
@@ -254,6 +255,57 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             result = await tr.translate_page(png(1), lang_choice="en")
         ocr.assert_awaited_once()
         self.assertEqual(result["bubbles"], 0)
+
+    async def test_same_bytes_share_decode_and_disk_reads(self):
+        raw = png(3)
+        with patch.object(tr, "_decode_page", wraps=tr._decode_page) as decode, \
+                patch.object(tr, "_disk_get", wraps=tr._disk_get) as read:
+            await asyncio.gather(*(tr.translate_page(raw, url=str(i)) for i in range(8)))
+            self.assertEqual(decode.call_count, 1)
+            self.assertEqual(read.call_count, 2)
+            tr._cache.clear()
+            self.assertEqual(await tr.translate_page(raw), self.result)
+            self.assertEqual(read.call_count, 3)
+            self.assertEqual(decode.call_count, 1)
+            await tr.translate_page(raw, fresh=True)
+            self.assertEqual(decode.call_count, 2)
+        tr._cache.clear()
+        for i in range(8):
+            self.assertEqual(await tr.url_cached(str(i)), self.result)
+
+    async def test_digest_is_not_a_page_cache(self):
+        raw = png(1)
+        await tr.translate_page(raw)
+        await tr.translate_page(raw, lang_choice="en")
+        await tr.translate_page(raw, next_raws=[raw])
+        await tr.translate_page(raw, prev_raws=[raw])
+        self.assertEqual(tr._translate_page.await_count, 4)
+        tr._cache.clear()
+        with patch.object(tr, "_disk_get", return_value=None):
+            await tr.translate_page(raw)
+        self.assertEqual(tr._translate_page.await_count, 5)
+
+    async def test_cancelled_waiter_and_failed_job_cleanup(self):
+        started, release = asyncio.Event(), asyncio.Event()
+        async def slow(*args):
+            started.set()
+            await release.wait()
+            return self.result
+        raw = png(2)
+        tr._translate_page.side_effect = slow
+        first = asyncio.create_task(tr.translate_page(raw))
+        await asyncio.wait_for(started.wait(), 3)
+        first.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await first
+        self.assertTrue(tr._raw_jobs)
+        release.set()
+        self.assertEqual(await tr.translate_page(raw), self.result)
+        self.assertEqual(tr._translate_page.await_count, 1)
+        self.assertFalse(tr._raw_jobs)
+        with self.assertRaises(OSError):
+            await tr.translate_page(b"bad image")
+        self.assertFalse(tr._raw_jobs)
 
     async def test_parallel(self):
         await asyncio.gather(*(tr.translate_page(png(i), url=str(i)) for i in range(6)))

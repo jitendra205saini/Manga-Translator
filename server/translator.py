@@ -521,6 +521,8 @@ async def url_cached(url, lang_choice="Auto"):
 
 
 _inflight = {}  # key -> Future: ek hi page do baar aaye (prefetch + asli) to ek hi baar translate
+_raw_jobs = {}
+_pixel_keys = OrderedDict()  # small digest pairs only, never retain decoded images
 
 
 def needs_edges(hit, prev, next_):
@@ -557,17 +559,52 @@ def _decode_page(raw):
     return img, "p_" + digest.hexdigest()
 
 
-async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="", fresh=False,
-                         prev_raws=None, next_raws=None, backup=False):
-    img, pixel_key = await asyncio.to_thread(_decode_page, raw)
+def _request_key(raw, lang_choice, prev_raws, next_raws):
     suffix = "_" + lang_choice + "_" + CACHE_VERSION
     if prev_raws or next_raws:  # padosi tukdon ke saath: kata bubble poora
         h = hashlib.md5()
         for r in (prev_raws or []) + [b"|"] + (next_raws or []):
             h.update(hashlib.md5(r).digest())
         suffix += "_n" + h.hexdigest()[:12]
-    key = pixel_key + suffix
+    return hashlib.sha256(raw).digest(), suffix
+
+
+async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="", fresh=False,
+                         prev_raws=None, next_raws=None, backup=False):
+    digest, suffix = await asyncio.to_thread(_request_key, raw, lang_choice, prev_raws, next_raws)
+    job_key = (digest, suffix)
+    args = (raw, digest, suffix, lang_choice, page_url, fast, fresh, prev_raws, next_raws, backup)
+    if fresh:
+        key, result = await _resolve_page(*args)
+    else:
+        task = _raw_jobs.get(job_key)
+        if task is None:
+            task = asyncio.create_task(_resolve_page(*args))
+            _raw_jobs[job_key] = task
+
+            def finished(done):
+                _raw_jobs.pop(job_key, None)
+                if not done.cancelled():
+                    done.exception()  # all callers may have navigated away
+
+            task.add_done_callback(finished)
+        key, result = await asyncio.shield(task)
     ukey = _url_key(url, lang_choice) if url else None
+    await _save_url(ukey, key, result)
+    return result
+
+
+async def _resolve_page(raw, digest, suffix, lang_choice, page_url, fast, fresh,
+                        prev_raws, next_raws, backup):
+    pixel_key = _pixel_keys.get(digest)
+    img = None
+    if pixel_key is None or fresh:
+        img, pixel_key = await asyncio.to_thread(_decode_page, raw)
+        _pixel_keys[digest] = pixel_key
+        if len(_pixel_keys) > 1024:
+            _pixel_keys.popitem(last=False)
+    _pixel_keys.move_to_end(digest)
+    key = pixel_key + suffix
     if not fresh:
         hit = await _cached(key)
         hit_key = key
@@ -579,16 +616,16 @@ async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="
         if hit:
             del img
             llm.usage_bump("cached")
-            await _save_url(ukey, hit_key, hit)
-            return hit
+            return hit_key, hit
         if key in _inflight:
             del img
             hit = await asyncio.shield(_inflight[key])
-            await _save_url(ukey, key, hit)
-            return hit
+            return key, hit
     fut = asyncio.get_running_loop().create_future()
     _inflight[key] = fut
     try:
+        if img is None:
+            img, _ = await asyncio.to_thread(_decode_page, raw)
         result = await _translate_page(img, lang_choice, page_url, fast, prev_raws, next_raws, backup)
         if _cacheable(result):
             if result.get("image") or result.get("no_text"):
@@ -597,7 +634,6 @@ async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="
             _cache[key] = result
             if len(_cache) > MAX_CACHE:
                 _cache.popitem(last=False)
-            await _save_url(ukey, key, result)
         if not fut.done():
             fut.set_result(result)
     except BaseException as e:
@@ -608,7 +644,7 @@ async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="
     finally:
         if _inflight.get(key) is fut:
             _inflight.pop(key, None)
-    return result
+    return key, result
 
 
 SEAM_CTX = 500  # padosi page ka kitna hissa saath jode (px, is page ki chaudai par)

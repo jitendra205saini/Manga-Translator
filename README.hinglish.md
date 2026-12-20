@@ -100,6 +100,8 @@ Sirf tab mein maujood processed images save hoti hain. Purani cache ko chapter m
 
 ## Features
 
+- **Repeat loading** — Agar same image ki requests ek saath aati hain aur language aur aas-paas ki strips bhi same hain, toh image ek baar decode hoti hai. Manual retranslate par fresh processing hoti hai.
+
 - **Series glossary** — Gemini aur Groq powers, ranks, groups, items aur jagahon ke Hindi naam yaad rakh sakte hain. Jaise “Time Gate” ka naam “समय द्वार” reh sakta hai, jabki normal dialogue mein “समय दो” ko “टाइम दो” likh sakte hain. Lagataar numbered chapters mein agar do characters ek chapter mein baat nahi karte, tab bhi unka आप, तुम ya तू yaad reh sakta hai.
 
 - **Sound effects** — Hindi missing ho toh “B O O M” aur “KNOCK-KNOCK” jaise standalone effects ke liye “धड़ाम!” aur “खट खट!” mil sakte hain. Tirche effects ko pehle rotate karke box mein fit kiya jaata hai.
