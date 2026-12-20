@@ -13,6 +13,33 @@ from PIL import Image, ImageDraw
 
 
 class Rendering(unittest.TestCase):
+    def test_unequal_rows_and_phrase_breaks(self):
+        draw = ImageDraw.Draw(Image.new("RGB", (300, 160)))
+        font = r.get_font(20)
+        words = ["क्षेत्र"] * 6
+        cap = lambda n: draw.textlength(" ".join(words[:n]), font=font) + 2
+        lines = r._oval_lines(draw, words, font, 3, {}, [cap(1), cap(2), cap(3)])
+        self.assertEqual([len(line.split()) for line in lines], [1, 2, 3])
+        self.assertIsNone(r._oval_lines(draw, words, font, 3, {}, [1, 2, 3]))
+        words = "तुम आज घर में रहो".split()
+        lines = r._oval_lines(draw, words, font, 2, {}, [180, 180])
+        self.assertEqual(" ".join(lines), " ".join(words))
+        self.assertFalse(lines[-1].startswith("में "))
+
+    def test_asymmetric_rows_stay_inside_ink_area(self):
+        mask = np.zeros((180, 260), dtype=bool)
+        mask[4:60, 84:176] = True
+        mask[60:120, 40:220] = True
+        mask[120:176, 10:250] = True
+        im = Image.new("RGBA", (260, 180))
+        draw = ImageDraw.Draw(im)
+        text = "मुझे अभी तुम्हारे साथ घर जाना है।"
+        with patch.object(draw, "text", wraps=draw.text) as paint:
+            self.assertTrue(r._typeset(draw, text, mask, 0, 0, 260, 180,
+                                       (0, 0, 0), (255, 255, 255), 32))
+        self.assertEqual(" ".join(call.args[1] for call in paint.call_args_list), text)
+        self.assertFalse(np.asarray(im)[:, :, 3][~mask].any())
+
     def test_letter_mask_preserves_art_and_finds_both_ink_colours(self):
         import inpaint
         pixels = np.full((100, 120, 3), 128, dtype=np.uint8)

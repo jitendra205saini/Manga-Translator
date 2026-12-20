@@ -100,6 +100,8 @@ Sirf tab mein maujood processed images save hoti hain. Purani cache ko chapter m
 
 ## Features
 
+- **Hindi lettering** — Bubble ke andar har line ki jagah alag se maapi jaati hai. Renderer “है” jaise chhote shabd ko pichhle phrase ke saath rakhne ki koshish karta hai. Jagah ho toh lines ke beech gap bhi badhta hai.
+
 - **Dialogue check** — Agar “Don’t go” ka “जाओ” ban gaya, text chhoot gaya, ya speaker ke gender se verb match nahi hua, toh Gemini aur Groq sirf flagged lines ko ek batch mein dobara try karte hain. Kuch zyada formal phrases bhi check hote hain.
 
 - **Dialogue ka andaaz** — “आप चिंता न करें।” jaise polite dialogue ki wording bani rehti hai. Har speaker aur listener ki jodi ke liye आपको, तुम्हें aur तुझसे jaise forms bhi yaad rakhe jaate hain.

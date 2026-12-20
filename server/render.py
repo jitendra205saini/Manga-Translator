@@ -180,9 +180,13 @@ def _slot(area, y, height, width, center):
                default=(0, 0))
 
 
-def _oval_lines(draw, words, font, count, lengths):
+_DEPENDENT = frozenset("है हैं हूँ हो था थी थे थीं का की के को से ने पर में तक भी ही".split())
+
+
+def _oval_lines(draw, words, font, count, lengths, capacities=None):
     """Distribute whole words across short ends and a wider middle."""
-    if not 3 <= count <= min(9, len(words)) or len(words) > 40:
+    shaped = capacities is not None
+    if not (2 if shaped else 3) <= count <= min(9, len(words)) or len(words) > 40:
         return None
     def advance(s):
         if s not in lengths:
@@ -192,7 +196,12 @@ def _oval_lines(draw, words, font, count, lengths):
     widths = [0]
     for word in words:
         widths.append(widths[-1] + advance(word) + space)
-    weights = [1 - .38 * ((2 * i / (count - 1)) - 1) ** 2 for i in range(count)]
+    if shaped:
+        if min(capacities) <= 0:
+            return None
+        weights = [w / max(capacities) for w in capacities]
+    else:
+        weights = [1 - .38 * ((2 * i / (count - 1)) - 1) ** 2 for i in range(count)]
     unit = (widths[-1] - count * space) / sum(weights)
     # A break cannot split a Devanagari cluster. Exact shaped ink is checked
     # separately against the mask after choosing the word boundaries.
@@ -202,10 +211,20 @@ def _oval_lines(draw, words, font, count, lengths):
         for start, (cost, lines) in states.items():
             for end in range(start + 1, len(words) - (count - row - 1) + 1):
                 width = widths[end] - widths[start] - space
+                if shaped and width > capacities[row]:
+                    break
                 score = cost + (width / weight - unit) ** 2
+                if shaped and start:
+                    # Prefer keeping postpositions and auxiliaries with their phrase.
+                    if words[start].rstrip("।?!…,") in _DEPENDENT:
+                        score += (.5 * unit) ** 2
+                    if end == len(words) and end == start + 1 and width < .55 * unit:
+                        score += unit ** 2
                 if end not in following or score < following[end][0]:
                     following[end] = score, lines + (end,)
         states = following
+    if len(words) not in states:
+        return None
     breaks = states[len(words)][1]
     return tuple(" ".join(words[a:b]) for a, b in zip((0,) + breaks, breaks))
 
@@ -239,10 +258,38 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False):
                 bounds[line] = draw.textbbox((0, 0), line, font=font, stroke_width=stroke)
             return bounds[line]
 
+        def shaped_lines(lines):
+            # Estimate available widths from this wrap, then check the new ink
+            # against the mask again because changing words can change row height.
+            if sfx or not 2 <= len(lines) <= 9:
+                return None
+            words = " ".join(lines).split()
+            if not len(lines) < len(words) <= 40:
+                return None
+            heights = [measure(line)[3] - measure(line)[1] for line in lines]
+            total = sum(heights) + gap * (len(lines) - 1)
+            if total > h:
+                return None
+            y = min(h - total, max(0, round(cy - total / 2)))
+            capacities = []
+            for bh in heights:
+                if (y, bh) not in slots:
+                    slots[y, bh] = _slot(area, y, bh, w, cx)
+                a, b = slots[y, bh]
+                capacities.append(b - a - 2 * stroke)
+                y += bh + gap
+            return _oval_lines(draw, words, font, len(lines), lengths, capacities)
+
         def choices():
             counts = set()
+            refined = set()
             for factor in ((1,) if area is None else (1, .84, .68, .52, .38)):
                 lines = tuple(balanced_wrap(draw, text, font, max(1, width * factor - 2 * stroke), lengths))
+                if len(lines) not in refined:
+                    refined.add(len(lines))
+                    shaped = shaped_lines(lines)
+                    if shaped:
+                        yield shaped
                 yield lines
                 if area is None:
                     continue
@@ -296,6 +343,20 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False):
             hi = size - 1
     if best:
         font, stroke, lines, positions = best
+        # Add breathing room only after choosing the font, never at its expense.
+        if not sfx and 2 <= len(lines) <= 9:
+            extra = max(1, font.size // 12)
+            spread = []
+            for i, (line, (x, y)) in enumerate(zip(lines, positions)):
+                y += round((i - (len(lines) - 1) / 2) * extra)
+                l, t, r, b = draw.textbbox((x - ox, y - oy), line, font=font, stroke_width=stroke)
+                if t < 0 or b > h or l < 0 or r > w:
+                    break
+                if area is not None and not area[t:b, l:r].all():
+                    break
+                spread.append((x, y))
+            else:
+                positions = spread
         for i, (line, pos) in enumerate(zip(lines, positions)):
             draw.text(pos, line, font=font, fill=_line_fg(fg, i, len(lines)),
                       stroke_width=stroke, stroke_fill=bg)

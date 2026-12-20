@@ -134,7 +134,7 @@ In an offline check of [the saved webtoon](webtoon-en.jpg), six free-text credit
 
 For text on artwork, `inpaint.letter_mask` labels dark and light regions separately. It checks each component's dimensions and density once, then looks up the result for each pixel. The background label is always excluded. This avoids scanning the entire crop for every letter.
 
-The renderer tries balanced lines first. For masked bubbles it can also distribute whole words across shorter outer lines and a wider middle. This extra search covers 3–9 lines and up to 40 words. Each candidate must fit the shaped glyph bounds, including strokes, inside a continuous span of the mask for the full height of each line. Small vertical adjustments help avoid irregular edges. Measurements are reused within each font size. If the minimum size fails, the renderer can scale a complete shaped block.
+The renderer estimates row heights from a balanced wrap and measures continuous spans inside the mask. For 2–9 lines and up to 40 words, it scores whole-word breaks against those widths, with penalties for isolated short endings and Hindi postpositions at the start of a line. Balanced and oval layouts remain available as fallbacks. Each candidate must fit the actual shaped glyph bounds, including strokes, across the full height of each row. After choosing the font size, the renderer tries extra line spacing and keeps it only if all rows still fit. SFX skip the dialogue-specific adjustments. If the minimum size fails, the renderer can scale a complete shaped block.
 
 ## 5. Translation providers
 
