@@ -11,6 +11,34 @@ import llm
 
 
 class DialogueTests(unittest.TestCase):
+    def test_address_retry_keeps_direction_and_whisper(self):
+        groups = [{"text": "Are you okay?"}, {"text": "Can you hear me?"}]
+        turns = {1: dict(speaker="Mira", listener="Raj", style="whisper"),
+                 2: dict(speaker="Raj", listener="Mira")}
+        known = {"mira -> raj": "आप", "raj -> mira": "तुम"}
+        lines = ["तुम ठीक हो?", "तुम मुझे सुन सकते हो?"]
+        with patch.object(llm, "translate_pages", return_value=([["आप ठीक हैं ना?"]], "mock")) as retry:
+            result = llm._reask_missing([(None, groups)], groups, lines, "en", "", False,
+                                        by_id=turns, addresses=known)
+        retry.assert_called_once()
+        targets = retry.call_args.args[0][0][1]
+        self.assertEqual(len(targets), 1)
+        self.assertIn("आप", targets[0]["_review"])
+        self.assertEqual(result, [llm.style_mark("whisper") + "आप ठीक हैं ना?", lines[1]])
+
+    def test_address_change_needs_two_neutral_turns(self):
+        pair = dict(speaker="Mira", listener="Raj")
+        known = {"mira -> raj": "आप"}
+        self.assertFalse(llm._addresses({1: pair}, ["तुम, तुम्हें पता है?"], known))
+        self.assertFalse(llm._addresses({1: pair, 2: dict(pair, style="shout")},
+                                        ["तुम ठीक हो?", "तुम रुको!"], known))
+        self.assertEqual(llm._addresses({1: pair, 2: pair}, ["तुम ठीक हो?", "तुम रुको।"], known),
+                         {"mira -> raj": "तुम"})
+        for source, style in [("Are you both okay?", "normal"), ("Are you okay?", "shout"),
+                              ("Are you okay?", "thought"), ("Are you okay?", "narration")]:
+            self.assertFalse(llm._review_reason({"text": source}, "तुम ठीक हो?",
+                                                dict(pair, style=style), {}, known))
+
     def test_short_reply_retry_gets_context_and_keeps_whisper(self):
         import json
         cfg = {"providers": ["groq"], "groq": {"api_key": "offline"}}

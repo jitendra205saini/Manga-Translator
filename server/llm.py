@@ -387,6 +387,10 @@ Rules:
   Also match the gender of the person being addressed when Hindi needs it ("तू आ गई?" to a girl).
 - Keep each speaker's level of respect consistent with the listener. Use तुम when unsure,
   तू for established intimacy or contempt, आप for respect. Match the verb: रुक, रुको, रुकिए.
+  Keep the same address in worried or angry lines unless the relationship clearly changes.
+  Show emotion through rhythm and word choice. For "Are you okay?" a worried friend might
+  say "तुम ठीक हो ना?" and a junior to a mentor "आप ठीक हैं ना?" Keep clipped replies short.
+  Keep hesitation and unfinished thoughts. Don't add slang, insults or English just for effect.
   If speaker gender is unclear, use gender "u" and natural neutral phrasing like "मुझे जाना है".
   Never invent a speaker name. Reuse the exact known speaker name when identified.
 - Keep names as they are, written in Devanagari. Keep honorifics like -san/-kun/-chan only if natural, otherwise drop them.
@@ -983,7 +987,7 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
                            if i + 1 not in by_id and g.get("kind") == "bubble" and imgs}
                 omitted.update(i for i, line in enumerate(raw_lines) if "\ufffd" in line)
                 hindi = _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted,
-                                       by_id, memory["characters"])
+                                       by_id, memory["characters"], memory.get("addresses"))
             hindi = ["" if _corrupt_output(g, h) else h for g, h in zip(all_groups, hindi)]
             if not _retry and key != "unknown" and any(hindi):
                 learned = {}
@@ -992,7 +996,7 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
                         learned.setdefault(term, hi)
                 update_memory(key, None, _dialogue_history(all_groups, hindi, by_id),
                               chapter=chapter, summary=data.get("summary"),
-                              addresses=_addresses(by_id, hindi), terms=learned,
+                              addresses=_addresses(by_id, hindi, memory.get("addresses")), terms=learned,
                               previous=previous_chapter(page_url))
             out, k = [], 0
             for _, gs in pages:
@@ -1075,8 +1079,9 @@ def _valid_person(name):
                     for c in name))
 
 
-def _addresses(by_id, hindi):
+def _addresses(by_id, hindi, established=None):
     forms = {}
+    neutral_turns = {}
     for i, text in enumerate(hindi, 1):
         info = by_id.get(i, {})
         if (not text or info.get("sfx") or SFX_MARK in text
@@ -1085,11 +1090,19 @@ def _addresses(by_id, hindi):
         pair = [_norm_name(info.get(field)) for field in ("speaker", "listener")]
         if pair[0] == pair[1] or not all(map(_valid_person, pair)):
             continue
+        key = " -> ".join(pair)
+        seen = set()
         for match in _ADDRESS.finditer(strip_marks(text)):
             form = {"respect": "आप", "peer": "तुम", "close": "तू"}[match.lastgroup]
-            forms.setdefault(" -> ".join(pair), set()).add(form)
+            seen.add(form)
+        if seen:
+            forms.setdefault(key, set()).update(seen)
+            if info.get("style", "normal") in ("normal", "whisper"):
+                neutral_turns[key] = neutral_turns.get(key, 0) + 1
     # Conflicting evidence must not overwrite the previous relationship.
-    return {pair: next(iter(values)) for pair, values in forms.items() if len(values) == 1}
+    return {pair: next(iter(values)) for pair, values in forms.items()
+            if len(values) == 1 and (not established or pair not in established
+                                     or established[pair] in values or neutral_turns.get(pair, 0) >= 2)}
 
 
 def _has_words(text):
@@ -1122,7 +1135,7 @@ _NEGATIVE_COMMANDS = {
 }
 
 
-def _review_reason(group, line, info, known):
+def _review_reason(group, line, info, known, addresses=None):
     """Only flag narrow, testable contradictions. Never infer gender from a name."""
     if not line or info.get("sfx") or SFX_MARK in line or group.get("kind") == "sfx":
         return ""
@@ -1133,6 +1146,17 @@ def _review_reason(group, line, info, known):
         return _KEEP_NEGATIVE
     if info.get("style") == "narration":
         return ""
+    # Only check direct, neutral questions. Quoted speech, crowds and changes
+    # of tone are poor evidence that a speaker addressed the wrong person.
+    if (addresses and info.get("style", "normal") in ("normal", "whisper")
+            and re.fullmatch(r"(?:are|can|could|will|would|do|did|have) you\b[^\"“”!?]{0,80}", source)
+            and not re.search(r"\byou (?:all|both|guys|two|people)\b", source)
+            and not re.search(r'[“”"‘’]', text)):
+        observed = _addresses({1: info}, [line])
+        for pair, form in observed.items():
+            target = addresses.get(pair)
+            if target in ("आप", "तुम", "तू") and target != form:
+                return f"Keep the established {target} form and matching verb for this listener. Preserve emotion."
     gender = known.get(_norm_name(info.get("speaker"))) or info.get("gender")
     if gender in ("f", "m"):
         wrong = "रहा|गया|था|करूँगा|करूंगा" if gender == "f" else "रही|गई|थी|करूँगी|करूंगी"
@@ -1172,12 +1196,13 @@ def _retry_turn(i, start, end, groups, hindi, by_id, excluded):
     return context
 
 
-def _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted=(), by_id=None, characters=None):
+def _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted=(), by_id=None, characters=None,
+                   addresses=None):
     """Batch questionable dialogue with missing lines in one bounded retry."""
     by_id = by_id or {}
     known = {_norm_name(n): g for n, g in (characters or {}).items() if g in ("m", "f")}
     reasons = {i: reason for i, (g, h) in enumerate(zip(all_groups, hindi))
-               if (reason := _review_reason(g, h, by_id.get(i + 1, {}), known))}
+               if (reason := _review_reason(g, h, by_id.get(i + 1, {}), known, addresses))}
     miss = [i for i, (g, h) in enumerate(zip(all_groups, hindi))
             if i in reasons or i in omitted or _bad_script(h) or _corrupt_output(g, h) or
             (_has_words(g.get("text")) and
@@ -1219,7 +1244,7 @@ def _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted=(), b
             continue
         if (h and any(c.isalnum() for c in strip_marks(h)) and not _bad_script(h)
                 and not _still_english(h) and not _corrupt_output(all_groups[i], h)
-                and not _review_reason(all_groups[i], h, info, known)):
+                and not _review_reason(all_groups[i], h, info, known, addresses)):
             original_style = style_mark(info.get("style"))
             if original_style and not info.get("sfx") and SFX_MARK not in h:
                 h = original_style + strip_marks(h)

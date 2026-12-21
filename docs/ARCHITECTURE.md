@@ -153,6 +153,8 @@ After strip ownership is resolved, compact free-text boxes can use the Korean Pa
 
 ## 5. Translation providers
 
+For named speaker and listener pairs, the online quality pass checks common direct English questions against the saved directional form of address. It uses the existing retry batch and keeps the original delivery style. The check skips ambiguous forms, several common group addresses, and styles other than normal speech and whispers. Replacing an established form requires two agreeing normal or whispered lines in the same batch with no conflicting evidence. This can delay a genuine change in relationship.
+
 Selective retries can include a speaker, listener, delivery style and one nearby accepted Hindi line on each side. The search stays within two positions on the same page and stops at narration. It skips flagged lines and sound effects. Context is attached to the renumbered retry target and never becomes a separate translation request. The final dialogue history records known speaker and listener pairs. Thoughts and narration omit the listener. Temporary retry context is not persisted.
 
 Before translation, the English PaddleOCR path retains each detected contour’s oriented rectangle. For recognition scores below 0.90, it retries up to four elongated lines tilted 8–55 degrees per recognition call in one CPU batch. It requires a score of at least 0.80, an improvement of at least 0.04 and at least 85% of the original letter count. This preserves the original page boxes and does not run detection again. It cannot recover a line with no detected contour. Tests use local models when available and allow an omitted final exclamation mark.

@@ -110,6 +110,8 @@ Corrections stay in this PC’s translation cache across refreshes and restarts.
 
 ### Reading and translation
 
+- **Character dialogue (development)** — A speaker can use आप with a mentor who replies with तुम. For supported English questions, online translation can recheck a mismatch in the existing retry batch. One unexpected line no longer changes an established form of address.
+
 - **Korean sound effects (development)** — On English and Korean pages, the server can read 16 known Korean effects on artwork, including 저벅 → ठक! It checks up to three compact crops per strip. Uncertain reads keep the normal translation path.
 
 - **Missed dialogue (development)** — If an English speech bubble has an outline but both text detection and page OCR miss the dialogue, local PaddleOCR can retry up to three crops per strip. Flat interiors are skipped.
