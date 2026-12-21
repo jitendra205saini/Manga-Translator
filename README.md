@@ -110,6 +110,8 @@ Corrections stay in this PC’s translation cache across refreshes and restarts.
 
 ### Reading and translation
 
+- **Korean sound effects (development)** — On English and Korean pages, the server can read 16 known Korean effects on artwork, including 저벅 → ठक! It checks up to three compact crops per strip. Uncertain reads keep the normal translation path.
+
 - **Missed dialogue (development)** — If an English speech bubble has an outline but both text detection and page OCR miss the dialogue, local PaddleOCR can retry up to three crops per strip. Flat interiors are skipped.
 
 - **Adaptive preloading** — The reader queues more pages as you scroll faster. Choose **Translate full chapter** in the popup to queue all detected pages immediately. The next chapter waits until you approach the end of this one.

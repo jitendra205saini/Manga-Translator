@@ -110,6 +110,8 @@ Corrections PC ke translation cache mein rehti hain aur refresh ya restart ke ba
 
 ### Reading aur translation
 
+- **Korean SFX (development)** — English aur Korean pages ke artwork par 16 Korean sounds ki local Hindi mapping hai, jaise 저벅 → ठक! Har strip par maximum 3 compact crops check hote hain. Reading doubtful ho toh regular translation chalta hai.
+
 - **Chhoota hua dialogue (development)** — English bubble ki outline mili par text detector aur page OCR dono se dialogue chhoot gaya toh local PaddleOCR har strip mein maximum 3 bubbles dobara padhta hai. Andar ek hi rang ho toh retry skip hoti hai.
 
 - **Smart preloading** — Tez scroll karne par reader aur pages pehle se queue karta hai. Saare detected pages ek saath queue karne ke liye popup mein **Translate full chapter** dabao. Agle chapter ki loading tab shuru hoti hai jab tum is chapter ke end ke paas pahunchte ho.

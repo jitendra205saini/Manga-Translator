@@ -147,6 +147,10 @@ The renderer estimates row heights from a balanced wrap and measures continuous 
 
 Before grouping, the strip owning a bubble's center can retry up to three outline-only crops with local PaddleOCR. Existing text regions and recoverable page OCR take priority. The retry skips low-contrast interiors and doubles small crops under 160 pixels on both axes. In-bounds lines with at least two Latin letters and confidence of 0.80 or higher pass through the credit filter and return to page coordinates. Groups built entirely from these lines skip the usual second crop scan. No outline means no retry.
 
+### Korean effects on artwork
+
+After strip ownership is resolved, compact free-text boxes can use the Korean Paddle recognizer on the stitched image. A confident existing reading or agreement across several width and slant variants can select a known sound. The dictionary never applies to speech. Recognition is capped at three crops per strip. A sound crossing a seam needs a complete detected box in the joined image. When every group has a local sound, the server skips translation providers. Bright lettering on dark art receives extra cleanup inside the artwork protection mask.
+
 ## 5. Translation providers
 
 Selective retries can include a speaker, listener, delivery style and one nearby accepted Hindi line on each side. The search stays within two positions on the same page and stops at narration. It skips flagged lines and sound effects. Context is attached to the renumbered retry target and never becomes a separate translation request. The final dialogue history records known speaker and listener pairs. Thoughts and narration omit the listener. Temporary retry context is not persisted.

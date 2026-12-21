@@ -28,6 +28,27 @@ def png(level, color="white"):
 
 
 class CropTests(unittest.TestCase):
+    def test_korean_steps_across_strip_boundary(self):
+        img = Image.new("RGB", (200, 300))
+        g = dict(kind="free", text="", box=(25, 105, 145, 195))
+        self.assertEqual(tr._owned_groups([g], 0, 150), [])
+        owned = tr._owned_groups([g], 150, 150)
+        with patch.object(tr.paddle_ocr, "korean_sound_reads", return_value=[("저벅", .8)] * 7) as read:
+            tr._korean_effects(img, owned)
+        self.assertEqual(read.call_args.args[0].size, (120, 90))
+        self.assertEqual(g["_ko_sound"], "ठक")
+
+    def test_korean_sounds_require_agreement_and_skip_dialogue(self):
+        img = Image.new("RGB", (200, 300))
+        groups = [dict(kind="free", text="", box=(20, 40, 150, 145)) for _ in range(4)]
+        groups.extend([dict(kind="bubble", text="저벅"), dict(kind="free", text="STOP",
+                       box=(20, 40, 150, 145)), dict(kind="free", text="", box=(20, 0, 150, 75))])
+        scans = [[("저벅", .9)] * 5 + [("두근", .8)], [("쿵", .5)] * 7, [("사람", .99)] * 7]
+        with patch.object(tr.paddle_ocr, "korean_sound_reads", side_effect=scans) as read:
+            tr._korean_effects(img, groups)
+        self.assertEqual(read.call_count, 3)
+        self.assertFalse(any("_ko_sound" in g for g in groups))
+
     def test_split_u_in_english_dialogue(self):
         self.assertEqual(tr._fix_english("SELF REGENERATION THROLIGH DIVINE POWER..."),
                          "Self regeneration through divine power...")

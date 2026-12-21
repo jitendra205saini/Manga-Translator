@@ -578,7 +578,7 @@ def erase_ml(img, groups):
                 mask = em
             plans.append(("mask", ebox, mask, bx0, by0, bg, g["thickness"] * 1.3))
         else:
-            flat = _is_flat(arr, g["box"])
+            flat = not g.get("_ko_sound") and _is_flat(arr, g["box"])
             if flat:
                 m = inpaint.text_mask(arr, ebox, grow=4)
                 lines = line_mask(arr, ebox)
@@ -600,6 +600,14 @@ def erase_ml(img, groups):
                 else:
                     # Reuse the original artwork boundaries even after inpainting.
                     allowed = inpaint.artwork_limits(arr, ebox, g["box"])
+                    if g.get("_ko_sound") and luminance(bg) < 120:
+                        # Include glowing stroke tips inside the confirmed lettering.
+                        gray = cv2.cvtColor(arr[by0:by1, bx0:bx1], cv2.COLOR_RGB2GRAY)
+                        highlights = (gray > 175).astype(np.uint8)
+                        if .01 < highlights.mean() < .35:
+                            glow = cv2.dilate(highlights, np.ones((11, 11), np.uint8))
+                            m = m.copy()
+                            m[by0-ebox[1]:by1-ebox[1], bx0-ebox[0]:bx1-ebox[0]] |= glow
                     m = m & allowed
                     if not m.any():
                         plans.append(("box", ebox, None, 0, 0, bg, g["thickness"]))

@@ -155,6 +155,21 @@ def _retry_tilted(arr, detections, results, sess, chars):
             results[i] = text, score
 
 
+def korean_sound_reads(crop):
+    """Recognize an already localized effect without a second detection pass."""
+    with _lock:
+        sess, chars = _load("ko")
+    arr = cv2.cvtColor(np.asarray(crop.convert("RGB")), cv2.COLOR_RGB2BGR)
+    h, w = arr.shape[:2]
+    variants = [arr]
+    for skew in (.1, .2):
+        matrix = np.float32([[1, skew, -skew * h / 2], [0, 1, 0]])
+        upright = cv2.warpAffine(arr, matrix, (w, h), borderMode=cv2.BORDER_REPLICATE)
+        for scale in (1.2, 1.5, 2.1):
+            variants.append(cv2.resize(upright, None, fx=scale, fy=1))
+    return _rec_batch(sess, chars, variants)
+
+
 def recognize(img, lang):
     """img: PIL RGB. Lines upar se neeche."""
     global _det, _cpu_only

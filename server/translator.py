@@ -1002,6 +1002,50 @@ async def _screen_artwork(img, groups, lang):
     return [g for g in groups if id(g) not in blocked]
 
 
+_KO_SOUNDS = {
+    "저벅": "ठक", "터벅": "धप", "뚜벅": "टक", "두근": "धक",
+    "쿵": "धड़ाम", "쾅": "धड़ाम", "탕": "धाँय", "퍽": "धप्प",
+    "철컥": "खटाक", "딸깍": "क्लिक", "똑똑": "खट खट", "덜컹": "खड़ाक",
+    "휘익": "फ़्यूँ", "휙": "फ़ट्", "우웅": "भन्न्न", "바스락": "सरसर",
+}
+
+
+def _korean_effects(img, groups):
+    """Check compact free lettering on the stitched image, after strip ownership."""
+    budget = 3
+    for g in groups:
+        if not _artwork(g):
+            continue
+        text = (g.get("text") or "").strip(" !.…")
+        x, y, r, b = g["box"]
+        if not (0 < y < b < img.height and 32 <= b-y <= 320 and
+                36 <= r-x <= 440 and .55 <= (r-x)/(b-y) <= 3):
+            continue
+        if text in _KO_SOUNDS and any(
+                line.get("confidence", 0) >= .9 and line["text"].strip(" !.…") == text
+                for line in g.get("lines", [])):
+            g["_ko_sound"] = _KO_SOUNDS[text]
+            continue
+        if not budget or (text and text not in _KO_SOUNDS and
+                          not re.fullmatch("[가-힣]{1,4}", text)):
+            continue
+        if not paddle_ocr.available("ko"):
+            continue
+        budget -= 1
+        try:
+            reads = paddle_ocr.korean_sound_reads(img.crop((x, y, r, b)))
+        except Exception as exc:
+            print("[sfx] Korean crop unavailable:", exc)
+            break
+        votes = [word.strip(" !.…") for word, score in reads if score >= .65]
+        if not votes or len(set(votes)) != 1:
+            continue
+        key = votes[0]
+        if key in _KO_SOUNDS and len(votes) >= (5 if len(key) == 1 else 4):
+            g["_ko_sound"] = _KO_SOUNDS[key]
+            g["text"] = key
+
+
 def _sound_fallback(group, translated):
     """Rescue standalone artwork sounds only when no Hindi was supplied."""
     if not _artwork(group):
@@ -1096,6 +1140,8 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
             groups = _owned_groups(groups, L, own_h)
         if lang == "en" and groups:
             await asyncio.to_thread(_reocr_paddle, img, groups)
+        if lang in ("en", "ko") and groups:
+            await asyncio.to_thread(_korean_effects, img, groups)
     if not groups and (L or R):
         # apna koi bubble nahi, par padosi ka kata bubble is par chipkana pad sakta hai: asli image hi lauta do
         result = {"image": await asyncio.to_thread(_encode_strip, img, L, own_h), "lang": lang, "bubbles": 0, "provider": "none"}
@@ -1104,7 +1150,10 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
     else:
         # text mitana (LaMa) aur AI translation saath-saath
         erase_task = asyncio.create_task(asyncio.to_thread(erase_ml, img, groups))
-        ai = await llm.translate_with_llm(img, groups, lang, page_url, fast)
+        if all(g.get("_ko_sound") for g in groups):
+            ai = ([""] * len(groups), "local-sfx")
+        else:
+            ai = await llm.translate_with_llm(img, groups, lang, page_url, fast)
         pre = await erase_task
         bcfg = llm.load_config().get("backup", {})
         if ai:
@@ -1134,6 +1183,8 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
                 hindi = [""] * len(groups)
         if lang == "en" and provider != "skip":
             hindi = [_sound_fallback(g, h) for g, h in zip(groups, hindi)]
+        hindi = [llm.SFX_MARK + g["_ko_sound"] + "!" if g.get("_ko_sound") else h
+                 for g, h in zip(groups, hindi)]
         result = await asyncio.to_thread(
             _render_page, img, groups, hindi, pre, lang, provider, own_w, own_h, L, R, n_prev, n_next)
         for g, h in zip(groups, hindi):
