@@ -143,6 +143,10 @@ For non-flat free text, `artwork_limits` restricts both erase passes to the dete
 
 The renderer estimates row heights from a balanced wrap and measures continuous spans inside the mask. For 2–9 lines and up to 40 words, it scores whole-word breaks against those widths, with penalties for isolated short endings and Hindi postpositions at the start of a line. Balanced and oval layouts remain available as fallbacks. Each candidate must fit the actual shaped glyph bounds, including strokes, across the full height of each row. After choosing the font size, the renderer tries extra line spacing and keeps it only if all rows still fit. SFX skip the dialogue-specific adjustments. If the minimum size fails, the renderer can scale a complete shaped block.
 
+### English dialogue recovery
+
+Before grouping, the strip owning a bubble's center can retry up to three outline-only crops with local PaddleOCR. Existing text regions and recoverable page OCR take priority. The retry skips low-contrast interiors and doubles small crops under 160 pixels on both axes. In-bounds lines with at least two Latin letters and confidence of 0.80 or higher pass through the credit filter and return to page coordinates. Groups built entirely from these lines skip the usual second crop scan. No outline means no retry.
+
 ## 5. Translation providers
 
 Selective retries can include a speaker, listener, delivery style and one nearby accepted Hindi line on each side. The search stays within two positions on the same page and stops at narration. It skips flagged lines and sound effects. Context is attached to the renumbered retry target and never becomes a separate translation request. The final dialogue history records known speaker and listener pairs. Thoughts and narration omit the listener. Temporary retry context is not persisted.

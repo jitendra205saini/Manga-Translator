@@ -136,7 +136,8 @@ def _reocr_paddle(img, groups):
         return
     retries = 3
     for g in groups:
-        if g["kind"] != "bubble":
+        if g["kind"] != "bubble" or (g.get("lines") and all(
+                line.get("_rescued") for line in g["lines"])):
             continue
         x0, y0, x1, y1 = [int(v) for v in g["box"]]
         x0, y0 = max(0, x0 - 8), max(0, y0 - 8)
@@ -217,7 +218,48 @@ def _recover_bubbles(bubbles, regions, lines):
     return found
 
 
-def ml_groups(img, lines, lang, dets=None, allow_ja=True):
+def _rescue_missing_dialogue(img, bubbles, regions, lines, top, height):
+    """Retry outline-only English bubbles once, within the owning strip."""
+    if not bubbles or not paddle_ocr.available("en"):
+        return lines
+    result = list(lines)
+    covered = regions + _recover_bubbles(bubbles, regions, lines)
+    attempts = 0
+    for b in sorted(bubbles, key=_area):
+        if not top <= (b[1] + b[3]) / 2 < top + height:
+            continue
+        if any(_center_in(d["box"], b, pad=0) for d in covered):
+            continue
+        x, y, right, bottom = map(int, b)
+        x, y = max(0, x), max(0, y)
+        w, h = min(img.width, right) - x, min(img.height, bottom) - y
+        if min(w, h) < 24 or max(w, h) > 1536:
+            continue
+        crop = img.crop((x, y, x + w, y + h))
+        interior = crop.crop((w // 5, h // 5, w - w // 5, h - h // 5))
+        low, high = interior.convert("L").getextrema()
+        if high - low < 45:
+            continue
+        attempts += 1
+        covered.append({"box": b})
+        try:
+            reads, _, _ = _read_crop(crop, 2 if max(w, h) < 160 else 1)
+        except Exception as exc:
+            print("[bubble] crop OCR failed:", exc)
+            break
+        for line in reads:
+            text = line["text"]
+            if line["confidence"] < .8 or len(re.findall("[A-Za-z]", text)) < 2 or _credit(text):
+                continue
+            l, t, r, bottom = line["box"]
+            if 0 <= l < r <= w and 0 <= t < bottom <= h:
+                result.append(dict(line, box=(x + l, y + t, x + r, y + bottom), _rescued=True))
+        if attempts == 3:
+            break
+    return result
+
+
+def ml_groups(img, lines, lang, dets=None, allow_ja=True, strip=None):
     """ML detector se text regions; OCR lines unme baanto. Region ka OCR na mile to AI image se padhega."""
     dets = detector.detect(img) if dets is None else dets
     bubbles = [d["box"] for d in dets if d["label"] == "bubble"]
@@ -228,6 +270,8 @@ def ml_groups(img, lines, lang, dets=None, allow_ja=True):
         if any(_overlap_frac(b, k["box"]) > 0.6 for k in keep):
             continue
         keep.append(d)
+    if lang == "en" and strip is not None:
+        lines = _rescue_missing_dialogue(img, bubbles, keep, lines, *strip)
     dets = keep + _recover_bubbles(bubbles, keep, lines)
     if allow_ja or lang == "ja":  # language user ne chuni / sirf local AI: Japanese OCR se page ki bhasha mat badlo
         lang = _manga_ocr(img, dets, lines, lang)
@@ -1030,7 +1074,7 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
             except Exception as e:
                 print("[paddle] fail, Windows OCR wala text:", e)
         t_ocr = time.time() - t_ocr
-        groups, lang = await asyncio.to_thread(ml_groups, img, lines, lang, dets, not fixed_lang)
+        groups, lang = await asyncio.to_thread(ml_groups, img, lines, lang, dets, not fixed_lang, (L, own_h))
         if lang in CJK_LANGS and lang_choice not in VALID_LANGS and _latin_heavy(groups):
             # English page galti se Japanese/Chinese maana gaya (manga-ocr ne moti English font ko
             # "BUTTHEPEOPし日..." padha): English OCR se dobara, aur series ki galat yaad bhi hatao
@@ -1039,7 +1083,7 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
             for d in dets:
                 d.pop("mocr", None)
             lang, lines = "en", (await _ocr(img, "en") or [])
-            groups, lang = await asyncio.to_thread(ml_groups, img, lines, "en", dets)
+            groups, lang = await asyncio.to_thread(ml_groups, img, lines, "en", dets, strip=(L, own_h))
         had_groups = bool(groups)
         groups = await _screen_artwork(img, groups, lang)
         if had_groups and not groups and not (L or R):

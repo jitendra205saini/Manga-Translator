@@ -110,6 +110,8 @@ Corrections PC ke translation cache mein rehti hain aur refresh ya restart ke ba
 
 ### Reading aur translation
 
+- **Chhoota hua dialogue (development)** — English bubble ki outline mili par text detector aur page OCR dono se dialogue chhoot gaya toh local PaddleOCR har strip mein maximum 3 bubbles dobara padhta hai. Andar ek hi rang ho toh retry skip hoti hai.
+
 - **Smart preloading** — Tez scroll karne par reader aur pages pehle se queue karta hai. Saare detected pages ek saath queue karne ke liye popup mein **Translate full chapter** dabao. Agle chapter ki loading tab shuru hoti hai jab tum is chapter ke end ke paas pahunchte ho.
 
 - **Chhote replies** — Retry ke waqt Gemini ya Groq ko aas-paas ka Hindi dialogue aur kaun kisse baat kar raha hai, iska context milta hai. Do banaye hue scenes mein Gemini ne “Great.” ko match jeetne par “बहुत बढ़िया!” aur aakhri bus chhootne par “वाह, कमाल है...” likha. Result scene aur model par depend karta hai.

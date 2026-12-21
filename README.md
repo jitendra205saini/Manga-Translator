@@ -110,6 +110,8 @@ Corrections stay in this PC’s translation cache across refreshes and restarts.
 
 ### Reading and translation
 
+- **Missed dialogue (development)** — If an English speech bubble has an outline but both text detection and page OCR miss the dialogue, local PaddleOCR can retry up to three crops per strip. Flat interiors are skipped.
+
 - **Adaptive preloading** — The reader queues more pages as you scroll faster. Choose **Translate full chapter** in the popup to queue all detected pages immediately. The next chapter waits until you approach the end of this one.
 
 - **Short replies** — When Gemini or Groq retries a line, it can see nearby accepted Hindi dialogue and who is speaking to whom. In a synthetic Gemini test, “Great.” became “बहुत बढ़िया!” after a match win and “वाह, कमाल है...” after missing the last bus. Results vary by scene and model.

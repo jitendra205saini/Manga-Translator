@@ -28,6 +28,31 @@ def png(level, color="white"):
 
 
 class CropTests(unittest.TestCase):
+    def test_outline_only_dialogue_reaches_group_once(self):
+        img = Image.new("RGB", (300, 300), "white")
+        img.paste("black", (80, 110, 140, 130))
+        bubble = dict(label="bubble", box=(30, 40, 230, 240))
+        reads = [dict(text="WAIT!", confidence=.96, box=(50, 70, 110, 90)),
+                 dict(text="oops", confidence=.4, box=(50, 90, 110, 110)),
+                 dict(text="example.com", confidence=.99, box=(50, 110, 110, 130))]
+        with patch.object(tr.paddle_ocr, "recognize", return_value=reads) as read:
+            groups, _ = tr.ml_groups(img, [], "en", [bubble], False, (0, 300))
+            tr._reocr_paddle(img, groups)
+        self.assertEqual(read.call_count, 1)
+        self.assertEqual([(g["text"], g["box"]) for g in groups], [("Wait!", (80, 110, 140, 130))])
+
+    def test_rescue_skips_blank_neighbor_and_covered_bubbles(self):
+        img = Image.new("RGB", (100, 900), "white")
+        boxes = [(0, y, 100, y + 100) for y in range(0, 900, 100)]
+        for y in range(100, 900, 100):
+            img.paste("black", (30, y + 40, 60, y + 60))
+        lines = [dict(text="Hello", box=(30, 140, 60, 160))]
+        with patch.object(tr.paddle_ocr, "recognize", return_value=[]) as read:
+            tr._rescue_missing_dialogue(img, boxes, [dict(box=boxes[2])], lines, 0, 300)
+            read.assert_not_called()
+            tr._rescue_missing_dialogue(img, boxes, [], [], 300, 600)
+            self.assertEqual(read.call_count, 3)
+
     def test_weak_longer_read_does_not_overwrite_dialogue(self):
         group = dict(kind="bubble", text="WAIT", box=(20, 20, 90, 70))
         weak = [{"text": "WA1TTT", "confidence": .55, "box": (0, 0, 10, 10)}]
