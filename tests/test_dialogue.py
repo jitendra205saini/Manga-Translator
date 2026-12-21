@@ -227,6 +227,23 @@ class DialogueTests(unittest.TestCase):
         self.assertEqual(llm.get_memory("sun", "2", "1")["addresses"], forms)
         self.assertFalse(llm.get_memory("moon", "2", "1")["addresses"])
 
+    def test_busy_chapter_combines_waiting_pages_in_order(self):
+        tasks = []
+        def submit(fn, *args):
+            tasks.append((fn, args))
+        with patch.object(llm._pool, "submit", side_effect=submit), patch.object(llm, "_run_batch") as run:
+            for n, (language, fast, count) in enumerate([
+                    ("en", False, 1), ("en", False, 2), ("en", False, 3), ("en", False, 1),
+                    ("ko", False, 1), ("ko", True, 40), ("ko", True, 6)]):
+                llm._schedule_batch([dict(url="https://example.org/chapter/1", lang=language,
+                                          fast=fast, groups=[{}] * count, index=n)], 2)
+            self.assertEqual(len(tasks), 1)
+            while tasks:
+                fn, args = tasks.pop(0)
+                fn(*args)
+        self.assertEqual([[j["index"] for j in call.args[0]] for call in run.call_args_list],
+                         [[0], [1, 2], [3], [4], [5], [6]])
+
     def test_same_chapter_jobs_wait_for_prior_completion(self):
         tasks = []
         def submit(fn, *args):

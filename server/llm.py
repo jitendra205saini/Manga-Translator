@@ -1411,14 +1411,14 @@ def _batch_worker():
             else:
                 pending = j
                 break
-        _schedule_batch(batch)
+        _schedule_batch(batch, max_pages)
 
 
 _queues = {}
 _queues_lock = threading.Lock()
 
 
-def _schedule_batch(batch):
+def _schedule_batch(batch, max_pages=1):
     # Keep provider calls in arrival order within a chapter. Other chapters
     # can still translate concurrently without waiting on a worker thread.
     from collections import deque
@@ -1426,7 +1426,15 @@ def _schedule_batch(batch):
     key = (series_key(url), chapter_key(url))
     with _queues_lock:
         if key in _queues:
-            _queues[key].append(batch)
+            waiting = _queues[key]
+            # Merge only waiting work. The running request is already immutable.
+            if waiting and len(waiting[-1]) + len(batch) <= max_pages:
+                tail = waiting[-1]
+                if (tail[0]["lang"] == batch[0]["lang"] and tail[0]["fast"] == batch[0]["fast"]
+                        and sum(len(job["groups"]) for job in tail + batch) <= 45):
+                    tail.extend(batch)
+                    return
+            waiting.append(batch)
             return
         _queues[key] = deque()
     _pool.submit(_ordered_batch, key, batch)
