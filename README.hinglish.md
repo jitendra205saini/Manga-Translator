@@ -110,6 +110,8 @@ Corrections PC ke translation cache mein rehti hain aur refresh ya restart ke ba
 
 ### Reading aur translation
 
+- **Short replies (development)** — “I do” jaise English replies ke saath online translator ko pichhle sawaal ka hint milta hai. Batch ki shuruaat mein isi chapter ka aakhri saved sawaal kaam aa sakta hai. Iske liye extra API call nahi lagti.
+
 - **Character dialogue (development)** — Mira agar Raj ko आप bolti hai aur Raj usse तुम, dono choices alag yaad rehti hain. Kuch English questions mein mismatch ho toh online translator us line ko existing retry mein check karta hai. Ek alag line se purani choice nahi badalti.
 
 - **Korean SFX (development)** — English aur Korean pages ke artwork par 16 Korean sounds ki local Hindi mapping hai, jaise 저벅 → ठक! Har strip par maximum 3 compact crops check hote hain. Reading doubtful ho toh regular translation chalta hai.

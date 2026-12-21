@@ -11,6 +11,33 @@ import llm
 
 
 class DialogueTests(unittest.TestCase):
+    def test_question_links_use_batch_ids_and_never_link_retry_targets(self):
+        import json
+        def page(*lines):
+            return (100, 100), [dict(text=t, kind="bubble", box=(1, 1, 90, 90)) for t in lines]
+        pages = [page("Do you remember?"), page("I do.", "Do you trust me?", "I do!")]
+        memory = {"characters": {}, "recent": []}
+        def targets():
+            prompt = llm.build_prompt(pages, "en", memory, False)
+            return json.loads(next(s for s in prompt.splitlines() if s.startswith('[{"id"')))
+        items = targets()
+        self.assertNotIn("conversation", items[1])
+        self.assertEqual(items[3]["conversation"], {"question_id": 3})
+        memory["retry_context"] = {}
+        self.assertTrue(all("conversation" not in t for t in targets()))
+
+    def test_first_reply_uses_only_last_spoken_question(self):
+        groups = [dict(text="I don’t.", kind="bubble")]
+        recent = [["[Raj -> Mira] Do you remember?", "याद है?"]]
+        ctx = llm._reply_context(groups, 0, recent, 1)
+        self.assertEqual(ctx["previous_question"]["hi"], "याद है?")
+        for source in ("[Raj, thought] Do you remember?", "[narration] Why?", "Okay.", "€?"):
+            self.assertFalse(llm._reply_context(groups, 0, recent + [[source, "क्या?"]], 1))
+        self.assertFalse(llm._reply_context([dict(text="Right", kind="free")], 0, recent, 1))
+        with patch.object(llm, "translate_pages", return_value=None) as retry:
+            llm._reask_missing([(None, groups)], groups, [""], "en", "", False, recent=recent)
+        self.assertEqual(retry.call_args.kwargs["_retry_context"][1], ctx)
+
     def test_address_retry_keeps_direction_and_whisper(self):
         groups = [{"text": "Are you okay?"}, {"text": "Can you hear me?"}]
         turns = {1: dict(speaker="Mira", listener="Raj", style="whisper"),
@@ -63,6 +90,8 @@ class DialogueTests(unittest.TestCase):
         self.assertEqual([t["text"] for t in targets], ["Sure."])
         context = targets[0]["conversation"]
         self.assertEqual(context["before"]["hi"], "मदद करोगी?")
+        self.assertEqual(context["before"]["source"], "Can you help?")
+        self.assertEqual(context["after"]["source"], "Thanks!")
         self.assertEqual(context["after"]["hi"], "थैंक्स!")
         self.assertEqual(context["listener"], "Raj")
         self.assertEqual(pages[0][1], llm.style_mark("whisper") + "हाँ, ज़रूर।")

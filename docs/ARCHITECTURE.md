@@ -153,6 +153,8 @@ After strip ownership is resolved, compact free-text boxes can use the Korean Pa
 
 ## 5. Translation providers
 
+For selected short English replies, the first online prompt links the immediately preceding question on the same page by its batch ID. The first target can instead receive the last saved turn from this chapter if it is a question without a thought or narration tag. This is a hint because cached requests can arrive out of reading order. Retry batches use the original neighbors' source and Hindi when available. They never derive question links from the reduced target list.
+
 For named speaker and listener pairs, the online quality pass checks common direct English questions against the saved directional form of address. It uses the existing retry batch and keeps the original delivery style. The check skips ambiguous forms, several common group addresses, and styles other than normal speech and whispers. Replacing an established form requires two agreeing normal or whispered lines in the same batch with no conflicting evidence. This can delay a genuine change in relationship.
 
 Selective retries can include a speaker, listener, delivery style and one nearby accepted Hindi line on each side. The search stays within two positions on the same page and stops at narration. It skips flagged lines and sound effects. Context is attached to the renumbered retry target and never becomes a separate translation request. The final dialogue history records known speaker and listener pairs. Thoughts and narration omit the listener. Temporary retry context is not persisted.

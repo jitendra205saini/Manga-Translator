@@ -298,13 +298,45 @@ def _ocr_junk(t):
 
 
 # ---------- prompt ----------
+_SHORT_REPLIES = {
+    "yes", "yeah", "yep", "no", "nope", "sure", "right", "okay", "ok", "fine",
+    "i do", "i don't", "i did", "i didn't", "i am", "i'm not", "i can", "i can't",
+    "i will", "i won't", "me too", "me neither", "not really", "of course", "so do i",
+}
+
+
+def _short_reply(group):
+    text = (group.get("text") or "").lower().replace("’", "'").strip(" .!?…")
+    return group.get("kind") not in ("free", "sfx") and text in _SHORT_REPLIES
+
+
+def _reply_context(groups, index, recent, target_id):
+    """Point to a possible question without repeating or renumbering targets."""
+    if not _short_reply(groups[index]):
+        return {}
+    if index:
+        previous = groups[index - 1]
+        if previous.get("kind") in ("free", "sfx"):
+            return {}
+        question = (previous.get("text") or "").strip()
+        if question.endswith("?") and _has_words(question) and not _ocr_junk(question):
+            return {"question_id": target_id - 1}
+    elif recent:
+        source, hi = recent[-1]
+        tag, _, words = source.partition("] ") if source.startswith("[") else ("", "", source)
+        if (words.endswith("?") and _has_words(words) and not _ocr_junk(words)
+                and not re.search(r"\b(thought|narration)\b", tag)):
+            return {"previous_question": {"source": source[:200], "hi": hi[:140]}}
+    return {}
+
+
 def build_prompt(pages, lang, memory, with_image):
     """pages = [(img_size, groups), ...] ek saath kai pages; ids poore batch mein lagataar."""
     bubbles = []
     i = 0
     for pno, (size, gs) in enumerate(pages, 1):
         W, H = size
-        for g in gs:
+        for position, g in enumerate(gs):
             i += 1
             x0, y0, x1, y1 = g["box"]
             box = [round(x0 * 1000 / W), round(y0 * 1000 / H), round(x1 * 1000 / W), round(y1 * 1000 / H)]
@@ -316,6 +348,8 @@ def build_prompt(pages, lang, memory, with_image):
             if g.get("_review"):
                 item["correction"] = g["_review"]
             context = memory.get("retry_context", {}).get(i)
+            if lang == "en" and "retry_context" not in memory:
+                context = _reply_context(gs, position, memory["recent"] if pno == 1 else (), i)
             if context:
                 item["conversation"] = context
             if len(pages) > 1:
@@ -402,6 +436,10 @@ Rules:
   Resolve short replies from the preceding question and the next reaction. Check who is addressing whom.
   "Sure." agreeing to help can be "हाँ, ज़रूर।" A skeptical "Sure..." after a wild claim can be "हाँ हाँ, बिल्कुल..."
   Only use sarcasm when the exchange supports it. If uncertain, keep the ambiguity.
+  In "conversation", question_id points to a possible preceding question. previous_question
+  is from earlier in this chapter and may be unrelated. Check the scene and speakers first.
+  "I do" after "Do you trust me?" can be "हाँ, भरोसा है।" After "Do you remember?" use
+  "हाँ, याद है।" Don't invent a new action. "Right" can mean agreement or a direction.
   Any "conversation" field is context only. Before/after lines already have Hindi. Never repeat them
   in the answer. Only translate the numbered target, respecting its speaker, listener and delivery.
   "Great." after a failure can be "वाह, कमाल हो गया।" but sincere praise can be "बहुत बढ़िया!"
@@ -913,8 +951,8 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
     key = series_key(page_url)
     chapter = chapter_key(page_url)
     memory = get_memory(key, chapter, previous_chapter(page_url)) if key != "unknown" else {"characters": {}, "recent": []}
-    if _retry and _retry_context:
-        memory["retry_context"] = _retry_context
+    if _retry:
+        memory["retry_context"] = _retry_context or {}
     all_groups = [g for _, gs in pages for g in gs]
     total = len(all_groups)
 
@@ -987,7 +1025,7 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
                            if i + 1 not in by_id and g.get("kind") == "bubble" and imgs}
                 omitted.update(i for i, line in enumerate(raw_lines) if "\ufffd" in line)
                 hindi = _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted,
-                                       by_id, memory["characters"], memory.get("addresses"))
+                                       by_id, memory["characters"], memory.get("addresses"), memory["recent"])
             hindi = ["" if _corrupt_output(g, h) else h for g, h in zip(all_groups, hindi)]
             if not _retry and key != "unknown" and any(hindi):
                 learned = {}
@@ -1192,12 +1230,15 @@ def _retry_turn(i, start, end, groups, hindi, by_id, excluded):
             spoken = strip_marks(line).strip()
             if any(c.isalpha() for c in spoken):
                 context[direction] = dict(_turn(other), hi=spoken[:140])
+                source = (groups[j].get("text") or "").strip()
+                if _short_reply(groups[i]) and source and not _ocr_junk(source):
+                    context[direction]["source"] = source[:140]
                 break
     return context
 
 
 def _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted=(), by_id=None, characters=None,
-                   addresses=None):
+                   addresses=None, recent=()):
     """Batch questionable dialogue with missing lines in one bounded retry."""
     by_id = by_id or {}
     known = {_norm_name(n): g for n, g in (characters or {}).items() if g in ("m", "f")}
@@ -1222,6 +1263,8 @@ def _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted=(), b
             for i in mine:
                 idx.append(i)
                 turn = _retry_turn(i, k, k + len(gs), all_groups, hindi, by_id, excluded)
+                if i == 0 and lang == "en" and not by_id.get(1, {}).get("sfx"):
+                    turn.update(_reply_context(gs, 0, recent, 1))
                 if turn:
                     contexts[len(idx)] = turn
         k += len(gs)
