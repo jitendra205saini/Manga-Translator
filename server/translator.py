@@ -82,6 +82,10 @@ def _thick(box):
 
 
 def _fix_english(text):
+    # In narrow comic lettering OCR can split the U in THROUGH into LI.
+    text = re.sub(r"\b(thro)li(gh(?:out)?)\b",
+                  lambda m: m[1] + ("U" if m[2].isupper() else "u") + m[2],
+                  text, flags=re.I)
     text = re.sub(r"-\s+(?=[a-zA-Z])", "", text)
     if sum(c.isupper() for c in text) > sum(c.islower() for c in text):
         # ALL CAPS manga text -> normal case (NLLB isse better samajhta hai)

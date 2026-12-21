@@ -28,6 +28,12 @@ def png(level, color="white"):
 
 
 class CropTests(unittest.TestCase):
+    def test_split_u_in_english_dialogue(self):
+        self.assertEqual(tr._fix_english("SELF REGENERATION THROLIGH DIVINE POWER..."),
+                         "Self regeneration through divine power...")
+        self.assertEqual(tr._fix_english("Throlighout the night"), "Throughout the night")
+        self.assertEqual(tr._fix_english("Light, flight, Throlighan"), "Light, flight, Throlighan")
+
     def test_outline_only_dialogue_reaches_group_once(self):
         img = Image.new("RGB", (300, 300), "white")
         img.paste("black", (80, 110, 140, 130))
