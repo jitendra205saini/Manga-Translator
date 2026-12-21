@@ -330,6 +330,40 @@ def _reply_context(groups, index, recent, target_id):
     return {}
 
 
+_READINGS = {
+    "nice going": "Praise after success, dry वाह, क्या बात है after a blunder. Check the reaction.",
+    "yeah, right": "Check for disbelief versus agreement. Preserve the speaker's tone.",
+    "i couldn't care less": "Strong indifference, e.g. मुझे ज़रा भी फ़र्क नहीं पड़ता।",
+    "great": "Could be delighted or frustrated. Don't add a taunt without evidence.",
+    "yeah right": "Check for disbelief versus agreement. Preserve the speaker's tone.",
+    "give me a break": "Distinguish disbelief, a plea to stop, and an actual request for rest.",
+    "break a leg": "Wish someone luck before a performance. Keep the literal threat in a fight.",
+    "you're killing me": "Check for laughter, frustration, or real danger before choosing the meaning.",
+    "i'm dead": "Could be laughter, trouble or literal death in a fantasy scene.",
+    "i'm in": "Agreement to join, unless the scene shows entry or access.",
+    "i'm out": "Could mean quitting, being eliminated, leaving, or running out of supplies.",
+    "i've got your back": "Usually support or protection, e.g. मैं तुम्हारे साथ हूँ। Check the scene.",
+    "it's a piece of cake": "Usually easy, e.g. ये तो बहुत आसान है। Check for actual food.",
+    "in your dreams": "Usually dismissive, e.g. सपने देखते रहो। Check for literal dreams.",
+    "hold your horses": "Usually slow down or wait. Check for actual horses.",
+    "don't hold your breath": "Usually don't count on it. Check for actual breathing instructions.",
+    "over my dead body": "A firm refusal or vow to stop something. Keep its intensity.",
+}
+
+
+def _meaning_hint(text):
+    phrase = " ".join(text.lower().replace("’", "'").split()).strip(" .!?…")
+    if phrase in _READINGS:
+        return _READINGS[phrase]
+    if re.match(r"it's not (?:that|like) (?:i|we|you|they) (?:don't|didn't|can't)\b", phrase):
+        return "Keep both negatives and hesitation. 'It's not that I don't care' means ऐसा नहीं है कि मुझे फ़र्क नहीं पड़ता।"
+    if re.search(r"\b(?:can't|cannot|couldn't) help but \w+", phrase):
+        return "An involuntary reaction, not an offer of help. Keep the actual action."
+    if re.search(r"\b(?:would|could|should) have \w+.*\bif\b", phrase):
+        return "Keep the condition and what might have happened distinct from what actually happened."
+    return ""
+
+
 def build_prompt(pages, lang, memory, with_image):
     """pages = [(img_size, groups), ...] ek saath kai pages; ids poore batch mein lagataar."""
     bubbles = []
@@ -345,6 +379,10 @@ def build_prompt(pages, lang, memory, with_image):
                 # OCR ne kachra padha ("Sugvwe €"): AI ko kaho image se khud padhe, kachre par bharosa na kare
                 t = f"(OCR garbled: '{t[:40]}' - read the real text from the image)"
             item = {"id": i, "box": box, "text": t or "(OCR could not read this bubble: read it from the image)"}
+            if lang == "en" and t and t == g["text"] and g.get("kind") not in ("free", "sfx"):
+                hint = _meaning_hint(t)
+                if hint:
+                    item["possible_meaning"] = hint
             if g.get("_review"):
                 item["correction"] = g["_review"]
             context = memory.get("retry_context", {}).get(i)
@@ -436,6 +474,7 @@ Rules:
   Resolve short replies from the preceding question and the next reaction. Check who is addressing whom.
   "Sure." agreeing to help can be "हाँ, ज़रूर।" A skeptical "Sure..." after a wild claim can be "हाँ हाँ, बिल्कुल..."
   Only use sarcasm when the exchange supports it. If uncertain, keep the ambiguity.
+  Treat possible_meaning as a clue, never as dialogue. Keep both readings of a pun if natural.
   In "conversation", question_id points to a possible preceding question. previous_question
   is from earlier in this chapter and may be unrelated. Check the scene and speakers first.
   "I do" after "Do you trust me?" can be "हाँ, भरोसा है।" After "Do you remember?" use
@@ -1184,6 +1223,10 @@ def _review_reason(group, line, info, known, addresses=None):
         return _KEEP_NEGATIVE
     if info.get("style") == "narration":
         return ""
+    if group.get("kind") != "free" and (
+            (source == "i've got your back" and text in ("मेरे पास तुम्हारी पीठ है", "मेरे पास आपकी पीठ है"))
+            or (source == "i couldn't care less" and text in ("मैं कम परवाह नहीं कर सकता", "मैं कम परवाह नहीं कर सकती"))):
+        return "Check the idiom against the scene. Preserve the intent in everyday Hindi instead of translating each word."
     # Only check direct, neutral questions. Quoted speech, crowds and changes
     # of tone are poor evidence that a speaker addressed the wrong person.
     if (addresses and info.get("style", "normal") in ("normal", "whisper")

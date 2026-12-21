@@ -11,6 +11,36 @@ import llm
 
 
 class DialogueTests(unittest.TestCase):
+    def test_meaning_hints_are_selective(self):
+        import json
+        lines = ["Break a leg!", "Break a leg off the chair.", "Yeah, right...", "Great!",
+                 "It's not that I don't trust you.", "I couldn’t help but laugh.",
+                 "I would have stayed if you had asked.", "I can help you."]
+        groups = [dict(text=t, kind="bubble", box=(0, 0, 50, 50)) for t in lines]
+        groups.extend(dict(groups[0], kind=k) for k in ("free", "sfx"))
+        def targets(lang):
+            prompt = llm.build_prompt([((100, 100), groups)], lang,
+                                      {"characters": {}, "recent": []}, False)
+            return json.loads(next(s for s in prompt.splitlines() if s.startswith('[{"id"')))
+        items = targets("en")
+        self.assertEqual([t["id"] for t in items if "possible_meaning" in t], [1, 3, 4, 5, 6, 7])
+        self.assertIn("performance", items[0]["possible_meaning"])
+        self.assertIn("fight", items[0]["possible_meaning"])
+        self.assertEqual(items[4]["text"], lines[4])
+        self.assertFalse(any("possible_meaning" in t for t in targets("ko")))
+
+    def test_idiom_review_preserves_literal_scenes_and_style(self):
+        groups = [{"text": "I’ve got your back!"}, {"text": "It's a piece of cake."}]
+        first = ["मेरे पास तुम्हारी पीठ है।", "ये केक का टुकड़ा है।"]
+        with patch.object(llm, "translate_pages", return_value=([["मैं तुम्हारे साथ हूँ!"]], "mock")) as retry:
+            out = llm._reask_missing([(None, groups)], groups, first, "en", "", False,
+                                     by_id={1: {"style": "shout"}})
+        retry.assert_called_once()
+        targets = retry.call_args.args[0][0][1]
+        self.assertEqual([t["text"] for t in targets], [groups[0]["text"]])
+        self.assertEqual(out, [llm.style_mark("shout") + "मैं तुम्हारे साथ हूँ!", first[1]])
+        self.assertFalse(llm._review_reason(groups[0], first[0], {"sfx": True}, {}))
+
     def test_question_links_use_batch_ids_and_never_link_retry_targets(self):
         import json
         def page(*lines):

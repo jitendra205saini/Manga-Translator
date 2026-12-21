@@ -110,6 +110,8 @@ Corrections PC ke translation cache mein rehti hain aur refresh ya restart ke ba
 
 ### Reading aur translation
 
+- **Idioms aur tone (development)** — “Break a leg!” aur “Yeah, right” jaise phrases ke liye online translator ko scene ka context dekhne ka hint milta hai. Double negatives aur conditional sentences ke liye bhi hints hain. Do idioms ka word-for-word translation dikhe toh us line ko dobara check kiya ja sakta hai.
+
 - **Short replies (development)** — “I do” jaise English replies ke saath online translator ko pichhle sawaal ka hint milta hai. Batch ki shuruaat mein isi chapter ka aakhri saved sawaal kaam aa sakta hai. Iske liye extra API call nahi lagti.
 
 - **Character dialogue (development)** — Mira agar Raj ko आप bolti hai aur Raj usse तुम, dono choices alag yaad rehti hain. Kuch English questions mein mismatch ho toh online translator us line ko existing retry mein check karta hai. Ek alag line se purani choice nahi badalti.

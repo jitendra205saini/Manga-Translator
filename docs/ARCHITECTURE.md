@@ -153,6 +153,8 @@ After strip ownership is resolved, compact free-text boxes can use the Korean Pa
 
 ## 5. Translation providers
 
+For English dialogue, `_meaning_hint` adds a `possible_meaning` field to matching online prompt items. Standalone phrases use exact normalized matches. A few grammatical patterns cover double negatives, involuntary reactions and conditional sentences. The source stays intact. The quality pass checks specific literal Hindi renderings of “I've got your back” and “I couldn't care less” in the shared retry batch. Other ambiguous readings remain model choices.
+
 For selected short English replies, the first online prompt links the immediately preceding question on the same page by its batch ID. The first target can instead receive the last saved turn from this chapter if it is a question without a thought or narration tag. This is a hint because cached requests can arrive out of reading order. Retry batches use the original neighbors' source and Hindi when available. They never derive question links from the reduced target list.
 
 For named speaker and listener pairs, the online quality pass checks common direct English questions against the saved directional form of address. It uses the existing retry batch and keeps the original delivery style. The check skips ambiguous forms, several common group addresses, and styles other than normal speech and whispers. Replacing an established form requires two agreeing normal or whispered lines in the same batch with no conflicting evidence. This can delay a genuine change in relationship.
