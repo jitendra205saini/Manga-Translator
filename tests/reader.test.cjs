@@ -6,7 +6,7 @@ const test = require("node:test");
 function reader(send, probe = () => ({cached:false})) {
   const timers = new Map(), badges = new Map(), shown = [];
   const timer = (fn, ms) => { timers.set(ms, fn); return ms; };
-  const ctx = { location: {href: "https://example.org/chapter"}, innerHeight:800, scrollY:0,
+  const ctx = { URL, location: {href: "https://example.org/chapter"}, innerHeight:800, scrollY:0,
     innerWidth: 900, window: {}, document: { images: [], querySelectorAll() { return this.images; }, addEventListener() {} }, addEventListener() {},
     console: { warn() {}, log() {} }, queueMicrotask, setTimeout: timer, setInterval: timer,
     clearTimeout: id => timers.delete(id), clearInterval: id => timers.delete(id),
@@ -32,6 +32,52 @@ function reader(send, probe = () => ({cached:false})) {
   return { ...ctx.window.api, scan:ctx.window.scan, ctx, timers, badges, shown, image };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test("MangaFire discovers unmounted pages without moving the reader and keeps translated layers", async () => {
+  const calls = [];
+  const r = reader(msg => { calls.push(msg.url); return {image:"translated"}; });
+  const url = "https://mangafire.to/title/example/chapter/abc";
+  r.ctx.location.href = url;
+  const slot = n => ({
+    dataset:{index:String(n)}, native:null,
+    querySelector() { return this.native; },
+    getBoundingClientRect: () => ({top:n*2400}),
+    appendChild(img) { img.parentNode = this; this.layer = img; r.doc.images.push(img); }
+  });
+  const slots = Array.from({length:13}, (_,n) => slot(n));
+  const remote = slots.map((_,n) => slot(n));
+  const source = n => ({src:"https://example.org/page-" + n});
+  slots[0].native = source(0);
+  remote[0].native = source(0);
+  const frame = {
+    style:{}, setAttribute(){}, remove(){ this.removed = true; },
+    contentDocument: {location:new URL(url),querySelectorAll:()=>remote},
+    contentWindow: {scrollY:0, scrollTo({top}) {
+      const n = top / 2400;
+      remote[n].native = source(n);
+    }}
+  };
+  r.doc.head = r.doc.body = {appendChild(){}};
+  r.doc.querySelectorAll = s => s === "img" ? r.doc.images : slots;
+  let index = 0;
+  r.doc.createElement = tag => tag === "iframe" ? frame : tag === "style" ? {remove(){}} :
+    Object.assign(r.image(index++), {remove(){ this.isConnected=false; }});
+  r.scan();
+  for (let i=0; i<16 && !frame.removed; i++) { r.timers.get(300)(); await tick(); }
+  await tick();
+  assert.equal(frame.removed, true);
+  assert.deepEqual(calls, slots.map((_,n)=>source(n).src));
+  assert.equal(r.ctx.scrollY, 0);
+  slots[0].native = null;
+  r.scan();
+  slots[0].native = source(0);
+  r.scan();
+  await tick();
+  assert.equal(slots[0].layer.src, "data:image/png;base64,translated");
+  assert.equal(calls.length, slots.length);
+  r.stop();
+  assert.ok(slots.every(s => !s.layer.isConnected));
+});
 
 test("edit saves only changed dialogue and survives a recreated page", async () => {
   const calls = [], fields = [];

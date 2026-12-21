@@ -34,6 +34,8 @@ The installed app starts `server/tray.py`. It monitors the server and checks for
 
 ## 2. Opening a page again
 
+On MangaFire chapter routes with a continuous strip, React removes the original images outside a sliding window. The extension keeps a separate image per numbered container and ignores native copies in the translation queue. A temporary same-origin frame scrolls to missing indices and collects the rendered image URLs. Discovery stops on completion, timeout, navigation or OFF. Missing indices count as deferred and block incomplete offline saves. The frame may update the site's own progress. Browser frame restrictions or a reader layout change can limit discovery to manually visited pages.
+
 ```mermaid
 sequenceDiagram
     participant C as Content script

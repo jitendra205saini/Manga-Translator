@@ -9,6 +9,121 @@
   let wholeChapter = "", speed = 0, lastScroll = 0, lastY = 0, scrollTimer = null;
   const chapterURL = () => location.href.split("#")[0];
 
+  // MangaFire unmounts images outside its reading window. The numbered
+  // containers survive, so give each one a persistent translation target.
+  const fireSlot = ".reader-strip .reader-page[data-index]";
+  const fireImages = new Set();
+  let fire = null;
+  function fireChapter() {
+    const url = new URL(location.href);
+    return /^(www\.)?mangafire\.to$/.test(url.hostname) &&
+      /^\/title\/[^/]+\/chapter\/[^/]+\/?$/.test(url.pathname) ? url.origin + url.pathname : "";
+  }
+  function stopDiscovery() {
+    if (!fire) return;
+    clearInterval(fire.timer);
+    fire.frame?.remove();
+    fire.frame = null;
+  }
+  function clearFire() {
+    stopDiscovery();
+    for (const img of fireImages) {
+      originals.delete(img);
+      spills.delete(img);
+      img.remove();
+    }
+    fireImages.clear();
+    fire?.style.remove();
+    fire = null;
+  }
+  function collectFire(doc, state) {
+    for (const slot of doc.querySelectorAll(fireSlot)) {
+      const index = slot.dataset.index;
+      const src = slot.querySelector("img.reader-page__image")?.src;
+      if (src && /^https:\/\//.test(src) && !state.urls.has(index)) state.urls.set(index, src);
+    }
+  }
+  function syncFire(state, final = false) {
+    const slots = [...document.querySelectorAll(fireSlot)];
+    if (!slots.length) return;
+    collectFire(document, state);
+    state.pending = 0;
+    for (const slot of slots) {
+      const src = state.urls.get(slot.dataset.index);
+      if (!src) { state.pending++; continue; }
+      // Wait for earlier URLs before starting the next run of pages.
+      if (state.pending && !final) { state.pending++; continue; }
+      let img = state.targets.get(slot);
+      if (!img) {
+        img = document.createElement("img");
+        img.className = "mt-fire-page";
+        img.alt = "Page " + (Number(slot.dataset.index) + 1);
+        img.loading = "lazy";
+        img.src = src;
+        state.targets.set(slot, img);
+        fireImages.add(img);
+      }
+      if (img.parentNode !== slot) slot.appendChild(img);
+      enqueue(img);
+    }
+    if (!state.pending) stopDiscovery();
+  }
+  function scanFire() {
+    const key = fireChapter();
+    if (fire && fire.key !== key) clearFire();
+    if (!key || !document.querySelectorAll(fireSlot).length) return;
+    wholeChapter = chapterURL();
+    if (!fire) {
+      const style = document.createElement("style");
+      style.textContent = '.reader-strip .reader-page[data-index]{position:relative}' +
+        '.reader-page img.mt-fire-page{position:absolute;inset:0;width:100%;height:100%;visibility:hidden;pointer-events:none}' +
+        '.reader-page img.mt-fire-page[data-mt-done]{visibility:visible;pointer-events:auto;z-index:2}' +
+        '.reader-page:has(> img.mt-fire-page[data-mt-done]) > :is(.reader-page__image,.reader-page__number,.reader-page__error){visibility:hidden}';
+      document.head.appendChild(style);
+      fire = {key, style, urls:new Map(), targets:new WeakMap(), attempts:0};
+    }
+    const state = fire;
+    syncFire(state, state.finished);
+    if (!state.pending || state.frame || state.finished) return;
+    // Walk the same public chapter in an isolated viewport. Never scroll
+    // the reader's own window or request a different chapter.
+    const frame = state.frame = document.createElement("iframe");
+    frame.style.cssText = "position:fixed;left:-2000px;top:0;width:1024px;height:800px;opacity:0;pointer-events:none";
+    frame.setAttribute("aria-hidden", "true");
+    frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+    frame.tabIndex = -1;
+    frame.src = location.href;
+    document.body.appendChild(frame);
+    let last = "", stalled = 0;
+    const skipped = new Set();
+    state.timer = setInterval(() => {
+      if (!on || fire !== state || key !== fireChapter()) { clearInterval(state.timer); frame.remove(); return; }
+      const doc = frame.contentDocument;
+      const slots = doc && doc.location.origin + doc.location.pathname === key
+        ? [...doc.querySelectorAll(fireSlot)] : [];
+      if (slots.length) {
+        collectFire(doc, state);
+        syncFire(state);
+        if (!state.frame) return;
+        const next = slots.find(s => !state.urls.has(s.dataset.index) && !skipped.has(s.dataset.index));
+        if (next) {
+          const index = next.dataset.index;
+          if (index !== last) {
+            last = index;
+            stalled = 0;
+            const rect = next.getBoundingClientRect();
+            frame.contentWindow.scrollTo({top:rect.top + frame.contentWindow.scrollY +
+              Math.max(0, ((rect.height || 0) - frame.contentWindow.innerHeight) / 2 || 0), behavior:"instant"});
+          } else if (++stalled >= 10) skipped.add(index);
+          return;
+        }
+      } else if (++state.attempts < 50) return;
+      state.finished = true;
+      stopDiscovery();
+      syncFire(state, true);
+    }, 300);
+  }
+
   function lookAhead(height, velocity) {
     // About four seconds of motion, with at least two screens ready.
     return Math.min(AHEAD, Math.max(1800, height * 2, velocity * 4000));
@@ -92,6 +207,7 @@
     if (r.height < 5) return null;
     let best = null, bg = 1e9;
     for (const i of document.images) {
+      if (fireImages.has(cur) && !fireImages.has(i)) continue;
       if (i === cur) continue;
       const q = i.getBoundingClientRect();
       if (q.height < 5 || Math.abs(q.width - r.width) > 0.15 * r.width) continue;
@@ -318,6 +434,7 @@
 
   function enqueue(img) {
     if (!on || !img.isConnected) return;
+    if (!fireImages.has(img) && img.closest?.(fireSlot) && fireChapter()) return;
     reconcile(img);
     if (empty.has(img)) {
       if (empty.get(img) === sourceOf(img)) return;
@@ -659,6 +776,7 @@
         originals.get(img).base = hindi;
         // site ka lazy-loader baad mein original wapas na laga de
         for (const a in lazyAttrs) img.setAttribute(a, hindi);
+        if (fireImages.has(img)) img.loading = "eager";
         if (!showOriginal) img.src = hindi;
         ok = true;
         tries.delete(img);
@@ -716,6 +834,7 @@
   let scanTimer = null;
   function scan() {
     if (wholeChapter && wholeChapter !== chapterURL()) wholeChapter = "";
+    scanFire();
     deferredPages.clear();
     // lazy URL download se mana (403) hua tha, ab image page par load ho gayi: is baar seedha usi se
     for (const img of empty.keys()) if (!img.isConnected) { empty.delete(img); seen.delete(img); }
@@ -790,6 +909,7 @@
     badges.forEach((el) => el.remove());
     badges.clear();
     restoreAll();
+    clearFire();
   }
 
   const library = { busy: false, message: "" };
@@ -799,7 +919,7 @@
     scan();
     const url = location.href, id = generation;
     if (composing.size) await Promise.all([...composing]);
-    const pending = () => edgeJob || active || queue.length || badges.size || gaveUp.size || composing.size ||
+    const pending = () => fire?.pending || edgeJob || active || queue.length || badges.size || gaveUp.size || composing.size ||
       [...originals].some(([img, o]) => img.isConnected && o.deferred);
     if (pending()) throw Error("Wait for the remaining pages to finish, then save.");
     const ordered = () => [...document.images].filter(i => originals.has(i) || empty.has(i))
@@ -939,6 +1059,7 @@
     }
     if (msg.type === "wholeChapter") {
       if (on) {
+        if (fire?.finished && fire.pending) { fire.finished = false; fire.attempts = 0; }
         wholeChapter = chapterURL();
         scan();
       }
@@ -960,7 +1081,7 @@
     }
     if (msg.type === "progress") {
       const done = [...originals.keys(), ...empty.keys()].filter(i => i.isConnected).length;
-      const deferred = deferredPages.size;
+      const deferred = deferredPages.size + (fire?.pending || 0);
       sendResponse({ library, done, deferred, total: done + badges.size + gaveUp.size + deferred, failed: gaveUp.size, limitMin: limitUntil > Date.now() ? Math.ceil((limitUntil - Date.now()) / 60000) : 0, limitBusy });
       return;
     }
