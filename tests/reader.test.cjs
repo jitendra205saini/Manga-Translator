@@ -3,6 +3,13 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const test = require("node:test");
 
+test("Firefox, server and Windows installer ship the same version", () => {
+  const version = JSON.parse(fs.readFileSync("extension/manifest.json", "utf8")).version;
+  assert.equal(fs.readFileSync("server/version.txt", "utf8").trim(), version);
+  const installer = fs.readFileSync("installer/MangaTranslator.iss", "utf8");
+  assert.equal(installer.match(/^#define AppVersion "([^"]+)"/m)?.[1], version);
+});
+
 function reader(send, probe = () => ({cached:false})) {
   const timers = new Map(), badges = new Map(), shown = [];
   const timer = (fn, ms) => { timers.set(ms, fn); return ms; };
