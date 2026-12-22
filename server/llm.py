@@ -197,15 +197,17 @@ def update_memory(key, characters, recent_pairs, *, chapter=None, summary="", ad
                 names[name] = hi
             elif hi != names[nk] and alias.get(hi) != names[nk]:
                 alias[hi] = names[nk]
-        m["characters"] = dict(list(m["characters"].items())[-40:])
-        m["names"] = dict(list(names.items())[-40:])
+        # Imported history can span several previous rolling windows.
+        windows = 4 if m.get("extended_history") else 1
+        m["characters"] = dict(list(m["characters"].items())[-40 * windows:])
+        m["names"] = dict(list(names.items())[-40 * windows:])
         canonical = set(m["names"].values())
-        m["alias"] = {a: b for a, b in list(alias.items())[-80:] if a not in canonical and b in canonical}
+        m["alias"] = {a: b for a, b in list(alias.items())[-80 * windows:] if a not in canonical and b in canonical}
         if terms:
             glossary = m.setdefault("terms", {})
             for source, hi in terms.items():
                 glossary[source] = glossary.pop(source, hi)
-            m["terms"] = dict(list(glossary.items())[-128:])
+            m["terms"] = dict(list(glossary.items())[-128 * windows:])
         if chapter is None:
             m["recent"] = (m["recent"] + recent_pairs)[-8:]
         else:
@@ -224,7 +226,7 @@ def update_memory(key, characters, recent_pairs, *, chapter=None, summary="", ad
                 forms[pair] = form
             scene["addresses"] = dict(list(forms.items())[-20:])
             chapters[chapter] = scene
-            while len(chapters) > 12:
+            while len(chapters) > 12 * windows:
                 del chapters[next(iter(chapters))]
             m.update(recent=history, summary=scene.get("summary", ""))
         try:
@@ -395,9 +397,17 @@ def build_prompt(pages, lang, memory, with_image):
             bubbles.append(item)
 
     names = memory.get("names", {})
+    characters = memory["characters"]
+    if memory.get("extended_history"):
+        # Favor names appearing on these pages without increasing prompt size.
+        source = " ".join(item["text"] for item in bubbles).casefold()
+        def relevant_names(entries):
+            return dict(sorted(entries.items(), key=lambda pair: pair[0].casefold() in source)[-40:])
+        characters = relevant_names(characters)
+        names = relevant_names(names)
     chars = ", ".join(f"{n} ({'female' if g == 'f' else 'male'})" + (f" = {names[n]}" if names.get(n) else "")
-                      for n, g in memory["characters"].items()) or "none yet"
-    extra = [f"{n} = {h}" for n, h in names.items() if n not in memory["characters"]]
+                      for n, g in characters.items()) or "none yet"
+    extra = [f"{n} = {h}" for n, h in names.items() if n not in characters]
     if extra:
         chars += "; other names: " + ", ".join(extra)
     recent = "\n".join(f"- {s} => {h}" for s, h in memory["recent"]) or "none"

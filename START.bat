@@ -8,4 +8,4 @@ if not exist "%PYW%" (
   call "%~dp0SETUP.bat"
   if not exist "%PYW%" exit /b 1
 )
-start "" "%PYW%" "%~dp0server\launch.py"
+start "" "%PYW%" "%~dp0server\run.py"

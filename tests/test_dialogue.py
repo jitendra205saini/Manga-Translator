@@ -11,6 +11,20 @@ import llm
 
 
 class DialogueTests(unittest.TestCase):
+    def test_imported_history_survives_next_save_with_bounded_prompt(self):
+        llm._memory["a"] = dict(extended_history=True, recent=[],
+                                chapters={str(i): {} for i in range(20)},
+                                characters={f"Hero{i}": "f" for i in range(70)})
+        llm.update_memory("a", None, [], chapter="21", terms={str(i): "नाम" for i in range(150)})
+        memory = llm.get_memory("a", "21")
+        self.assertEqual(len(memory["characters"]), 70)
+        self.assertEqual(len(memory["terms"]), 150)
+        self.assertIn("0", llm._memory["a"]["chapters"])
+        prompt = llm.build_prompt([((100, 100), [dict(text="Hero0!", box=(1, 1, 60, 60))])],
+                                  "en", memory, False)
+        self.assertIn("Hero0 (female)", prompt)
+        self.assertNotIn("Hero2 (female)", prompt)
+
     def test_meaning_hints_are_selective(self):
         import json
         lines = ["Break a leg!", "Break a leg off the chair.", "Yeah, right...", "Great!",
