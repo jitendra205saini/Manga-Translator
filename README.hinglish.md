@@ -264,7 +264,7 @@ Upar un models aur code ka credit hai jo project mein use hue hain. Neeche resea
 | [Mihon](https://github.com/mihonapp/mihon) | [Long-strip settings](https://mihon.app/docs/guides/reader-settings) | Reading mode aur pages ke beech ki spacing ke liye reference. |
 | [Komga](https://github.com/gotson/komga) | [Continuous webtoon reading](https://komga.org/docs/guides/webreader-divina/) | Offline reader mein continuous scrolling ke liye reference. |
 
-[Research notes aur test plan](docs/READING_RESEARCH.md) mein [context par COLING study](https://aclanthology.org/2025.coling-main.232/) aur Hindi quality check karne ka tareeka hai.
+[Research notes aur test plan](READING_RESEARCH.md) mein [context par COLING study](https://aclanthology.org/2025.coling-main.232/) aur Hindi quality check karne ka tareeka hai.
 
 ---
 

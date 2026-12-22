@@ -6,14 +6,14 @@ Review of v2.11.1 at d332530. These are proposed changes and acceptance tests. C
 
 **First fix.** Read chapter A until prefetch starts, then open B and return to A. The reader should see the same dialogue, with no spoilers from B.
 
-- [The content script](../extension/content.js) finds the next chapter URL in `prefetchNext` but sends only up to four image URLs. [The background worker](../extension/background.js) supplies the current tab URL to `handleTranslate`. [The translator](../server/llm.py) uses that URL for chapter memory. Consequently a successful request for B can write dialogue into A.
+- [The content script](extension/content.js) finds the next chapter URL in `prefetchNext` but sends only up to four image URLs. [The background worker](extension/background.js) supplies the current tab URL to `handleTranslate`. [The translator](server/llm.py) uses that URL for chapter memory. Consequently a successful request for B can write dialogue into A.
 - Pass the final same-origin chapter URL through prefetch, reject redirects outside the reader origin, and cancel stale work after navigation. Keep speculative translations separate from confirmed reading history. Avoid guessing page order from network completion.
-- A prefetched page also lacks neighbouring strips. The URL lookup in [translator.py](../server/translator.py) uses image URL, language and cache version. A successful image without a spill can bypass neighbour collection when the chapter opens. Store whether each edge was checked. Reuse complete results, and recheck incomplete edges when the missing neighbour arrives. Keep the old image visible until its replacement is ready.
+- A prefetched page also lacks neighbouring strips. The URL lookup in [translator.py](server/translator.py) uses image URL, language and cache version. A successful image without a spill can bypass neighbour collection when the chapter opens. Store whether each edge was checked. Reuse complete results, and recheck incomplete edges when the missing neighbour arrives. Keep the old image visible until its replacement is ready.
 - Test A → B → Back with a recurring image, a delayed first page, a split bubble on B's first boundary and an expired image URL. Verify A's memory is unchanged, the split text appears exactly once, and reopening a complete cached page makes no provider call.
 
 ## 2. Stop invented effects and protect the artwork
 
-The [saved input](webtoon-en.jpg) and [output](webtoon-hi.jpg) show a false “धड़ाम!” near the small site label below the ship. Large red impact lettering farther down remains untranslated. Treat false additions and missed effects as separate errors.
+The [saved input](docs/webtoon-en.jpg) and [output](docs/webtoon-hi.jpg) show a false “धड़ाम!” near the small site label below the ship. Large red impact lettering farther down remains untranslated. Treat false additions and missed effects as separate errors.
 
 - Separate speech, captions, action labels, drawn sounds and site credits. Keep HUG in the action category. Use repeated location, known site text and visual evidence together to flag watermarks. Do not discard every red word or every line near an edge.
 - For ambiguous effects, retain the original and offer a local retry on the selected region. Keep the original mask and translated layer separate so an incorrect effect can be undone. When two neighbouring detections appear related, compare position, angle and OCR before joining.
@@ -27,8 +27,8 @@ The [saved input](webtoon-en.jpg) and [output](webtoon-hi.jpg) show a false “�
 
 ## 4. Keep the reader in place
 
-- [Offline reading](../server/library.html) currently swaps one image and scrolls to its top. Offer continuous vertical reading alongside that mode. Reserve page dimensions before loading. Save the page identifier and fractional position within it. Restore after layout, including on a different window width. [Komga](https://komga.org/docs/guides/webreader-divina/) and [Mihon](https://mihon.app/docs/guides/reader-settings) document long-strip reading options.
-- [Chapter saving](../extension/content.js) enumerates current document images. A virtual reader can discard an earlier page before saving starts. Maintain a chapter ledger independent of DOM elements. Show missing indices when known, and show “completeness unknown” when the site provides no reliable total. Wait for outstanding seam composition before committing the offline copy.
+- [Offline reading](server/library.html) currently swaps one image and scrolls to its top. Offer continuous vertical reading alongside that mode. Reserve page dimensions before loading. Save the page identifier and fractional position within it. Restore after layout, including on a different window width. [Komga](https://komga.org/docs/guides/webreader-divina/) and [Mihon](https://mihon.app/docs/guides/reader-settings) document long-strip reading options.
+- [Chapter saving](extension/content.js) enumerates current document images. A virtual reader can discard an earlier page before saving starts. Maintain a chapter ledger independent of DOM elements. Show missing indices when known, and show “completeness unknown” when the site provides no reliable total. Wait for outstanding seam composition before committing the offline copy.
 - Keep visible output in page order. Give the next unread page priority over speculative work. Display a specific status for waiting on OCR, provider cooldown, retry and missing image. Offer a single-page retry without losing the reader's scroll position.
 
 ## How to decide whether it is better

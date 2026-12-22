@@ -264,7 +264,7 @@ The credits above identify models and adapted code. The projects below informed 
 | [Mihon](https://github.com/mihonapp/mihon) | [Long-strip reader settings](https://mihon.app/docs/guides/reader-settings) | Reference for reading modes and spacing. |
 | [Komga](https://github.com/gotson/komga) | [Continuous webtoon reading](https://komga.org/docs/guides/webreader-divina/) | Inspired the offline reader’s continuous vertical layout. |
 
-See the [research notes and test plan](docs/READING_RESEARCH.md) for the [COLING study on context](https://aclanthology.org/2025.coling-main.232/) and our Hindi evaluation criteria.
+See the [research notes and test plan](READING_RESEARCH.md) for the [COLING study on context](https://aclanthology.org/2025.coling-main.232/) and our Hindi evaluation criteria.
 
 ---
 
