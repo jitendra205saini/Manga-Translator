@@ -968,6 +968,53 @@ def _art_sound_ink(patch, cleaned):
     return ink, (int(high if high <= 100 else low),)*3
 
 
+def _restore_grain(restored, mask):
+    """Transfer only fine luminance detail from nearby intact background."""
+    h, w = mask.shape
+    if min(h, w) < 48 or not mask.any():
+        return
+    gray = cv2.cvtColor(restored, cv2.COLOR_RGB2GRAY)
+    target = cv2.mean(gray, mask=mask)[0]
+    # A donor must be clear of the repair and have similar lightness.
+    side = 24
+    step = side // 2
+    def sums(channel):
+        table = cv2.integral(channel)
+        return (table[side::step, side::step] - table[side::step, :-side:step]
+                - table[:-side:step, side::step] + table[:-side:step, :-side:step])
+    means = sums(gray) / (side * side)
+    valid = (sums(mask) == 0) & (np.abs(means - target) < 24)
+    if np.count_nonzero(valid) < 3:
+        return
+    # Reject flat fills and hard edges. Median energy avoids copying line art.
+    smooth = cv2.GaussianBlur(gray, (11, 11), 2.5)
+    detail = cv2.absdiff(gray, smooth)
+    energy = sums(detail) / (side * side)
+    typical = np.median(energy[valid])
+    if not 1.5 <= typical <= 14:
+        return
+    valid &= (energy >= .7 * typical) & (energy <= 1.3 * typical)
+    rows, cols = np.nonzero(valid)
+    if len(rows) < 2:
+        return
+    # Sample intact patches deterministically, with overlapping feathered edges.
+    grain = gray.astype(np.float32) - smooth
+    np.clip(grain, -4*typical, 4*typical, out=grain)
+    win = np.sin(np.pi * (np.arange(side) + .5) / side) ** 2
+    window = np.outer(win, win).astype(np.float32)
+    layer = np.zeros((h+2*side, w+2*side), np.float32)
+    rng = np.random.default_rng(0)
+    tiles = np.lib.stride_tricks.sliding_window_view(grain, (side, side))[::step, ::step]
+    for y in (0, step):
+        for x in (0, step):
+            ny, nx = (h+step-y+side-1)//side, (w+step-x+side-1)//side
+            ids = rng.integers(len(rows), size=(ny, nx))
+            patches = tiles[rows[ids], cols[ids]] * window
+            layer[y:y+ny*side, x:x+nx*side] += patches.transpose(0, 2, 1, 3).reshape(ny*side, nx*side)
+    delta = layer[step:step+h, step:step+w] * 1.45
+    cv2.add(restored, cv2.merge((delta, delta, delta)), dst=restored, mask=mask, dtype=cv2.CV_8U)
+
+
 def _sound_residue(patch, cleaned):
     """Repair white silhouettes left by a fill on textured backgrounds."""
     white = cv2.inRange(cleaned, (220, 220, 220), (255, 255, 255))
@@ -990,15 +1037,34 @@ def _sound_residue(patch, cleaned):
     count, labels = cv2.connectedComponents(white)
     selected = np.bincount(labels[seed], minlength=count) >= 20
     white = selected[labels].astype(np.uint8) * 255
+    seed &= white > 0
+    white = cv2.morphologyEx(white, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
     near = cv2.dilate(seed.astype(np.uint8), np.ones((19, 19), np.uint8))
-    mask = cv2.dilate(white & (near * 255), np.ones((7, 7), np.uint8))
+    # Preserve original texture visible inside closed letters.
+    strokes = (seed | ((original > 0) & (near > 0))).astype(np.uint8)
+    mask = cv2.dilate(white & (strokes * 255), np.ones((7, 7), np.uint8))
     restored = cleaned.copy()
-    cv2.copyTo(patch, white & ((1-near)*255) & (changed.astype(np.uint8)*255), restored)
+    cv2.copyTo(patch, white & ~mask, restored)
     size = (max(1, w//4), max(1, h//4))
-    small = cv2.resize(restored, size, interpolation=cv2.INTER_AREA)
+    small = cv2.resize(patch, size, interpolation=cv2.INTER_AREA)
     holes = cv2.resize(mask, size, interpolation=cv2.INTER_AREA)
-    fill = cv2.inpaint(small, holes, 3, cv2.INPAINT_NS)
-    cv2.copyTo(cv2.resize(fill, (w, h)), mask, restored)
+    # Estimate the base color only from intact neighbors. Deep holes without
+    # enough nearby samples retain the previous inpainting fallback.
+    valid = (holes == 0).astype(np.float32)
+    weights = cv2.GaussianBlur(valid, (0, 0), 4)
+    if weights.min() < .02:
+        fill = cv2.inpaint(small, holes, 3, cv2.INPAINT_NS)
+    else:
+        total = cv2.GaussianBlur(small * valid[..., None], (0, 0), 4)
+        fill = np.rint(total / weights[..., None]).clip(0, 255).astype(np.uint8)
+    region = cv2.dilate(mask, np.ones((15, 15), np.uint8))
+    region[(labels > 0) & ~selected[labels]] = 0
+    cv2.copyTo(cv2.resize(fill, (w, h)), region, restored)
+    _restore_grain(restored, region)
+    fade = cv2.GaussianBlur(mask, (15, 15), 3).astype(np.float32)/255
+    fade = np.maximum(fade, strokes)
+    blended = cv2.blendLinear(restored, patch, fade, 1-fade)
+    cv2.copyTo(blended, region, restored)
     return restored
 
 

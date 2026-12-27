@@ -19,6 +19,24 @@ def panel(color, bg=(10, 10, 10)):
 
 
 class GradientTests(unittest.TestCase):
+    def test_grain_is_repeatable_and_confined_to_repair(self):
+        rng = np.random.default_rng(5)
+        for shape in [(101, 193), (96, 192)]:
+            src = rng.integers(120, 155, (*shape, 1), dtype=np.uint8).repeat(3, axis=2)
+            mask = np.zeros(shape, np.uint8)
+            mask[30:65, 40:85] = 255
+            src[mask > 0] = (127, 137, 147)
+            a, b = src.copy(), src.copy()
+            render._restore_grain(a, mask)
+            render._restore_grain(b, mask)
+            np.testing.assert_array_equal(a, b)
+            np.testing.assert_array_equal(a[mask == 0], src[mask == 0])
+            self.assertGreater(a[mask > 0, 0].std(), 3)
+            self.assertTrue(np.all(a[:, :, 1] - a[:, :, 0] == src[:, :, 1] - src[:, :, 0]))
+            flat = np.full_like(src, 140)
+            render._restore_grain(flat, mask)
+            self.assertTrue(np.all(flat == 140))
+
     def test_outline_cleanup_protects_unrelated_highlight(self):
         src = np.full((120, 220, 3), 140, np.uint8)
         clean = src.copy()
