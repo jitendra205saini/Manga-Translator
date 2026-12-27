@@ -925,6 +925,26 @@ def title_palette(patch, ink):
     return np.clip(np.rint(palette), 0, 255).astype(np.uint8)
 
 
+def _flat_title_ink(patch):
+    """Find colored lettering on a solid panel, without a second model pass."""
+    bg = tuple(map(int, patch[0, 0]))
+    edges = np.concatenate((patch[0], patch[-1], patch[:, 0], patch[:, -1]))
+    if cv2.norm(edges, np.broadcast_to(patch[0, 0], edges.shape), cv2.NORM_INF) > 6:
+        return None
+    channels = cv2.split(cv2.absdiff(patch, bg))
+    distance = cv2.max(cv2.max(channels[0], channels[1]), channels[2])
+    ink = distance > 48
+    if not .10 < ink.mean() < .48:
+        return None
+    # Reject texture, low-contrast shading and ordinary monochrome dialogue.
+    if np.count_nonzero((distance > 8) & ~ink) > .04 * ink.size:
+        return None
+    pixels = patch[ink]
+    if np.count_nonzero(np.ptp(pixels, axis=1) > 24) < .6 * len(pixels):
+        return None
+    return ink, bg
+
+
 def _gradient_title(orig, groups, i, text):
     """Return an isolated replacement only after matching ink and fitting Hindi."""
     from PIL import Image
@@ -944,15 +964,17 @@ def _gradient_title(orig, groups, i, text):
         return None
     patch = orig[y-20:b+20, x-20:r+20]
     gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
-    if min(gray[0].min(), gray[-1].min(), gray[:,0].min(), gray[:,-1].min()) < 135:
-        return None
-    # Work from the actual hue, including blue and red lettering.
-    chroma = np.ptp(patch, axis=2)
-    ink = (chroma > 32) & (gray < 154)
-    if not .10 < ink.mean() < .48:
-        return None
-    if (gray[~ink] < 110).mean() > .03:
-        return None
+    flat = _flat_title_ink(patch)
+    if flat is not None:
+        ink, bg = flat
+    else:
+        if min(gray[0].min(), gray[-1].min(), gray[:,0].min(), gray[:,-1].min()) < 135:
+            return None
+        red, green, blue = cv2.split(patch)
+        chroma = cv2.subtract(cv2.max(cv2.max(red, green), blue), cv2.min(cv2.min(red, green), blue))
+        ink = (chroma > 32) & (gray < 154)
+        if not .10 < ink.mean() < .48 or (gray[~ink] < 110).mean() > .03:
+            return None
     # Avoid treating a solid colored illustration as a row of letters.
     stats = cv2.connectedComponentsWithStats(ink.astype(np.uint8))[2][1:]
     if np.count_nonzero(stats[:, cv2.CC_STAT_AREA] >= max(25, ink.size // 1000)) < 3:
@@ -967,6 +989,11 @@ def _gradient_title(orig, groups, i, text):
     colors = title_palette(patch, ink)
     if colors is None:
         return None
+    if flat is not None:
+        # Reject gradients that fade into the panel, including interpolated gaps.
+        light = cv2.cvtColor(colors, cv2.COLOR_RGB2GRAY).astype(np.int16)
+        if np.min(np.abs(light - luminance(bg))) < 65:
+            return None
     w, h = r-x, b-y
     alpha = Image.new("L", (w, h))
     draw = ImageDraw.Draw(alpha)
@@ -981,21 +1008,24 @@ def _gradient_title(orig, groups, i, text):
         return None
     outline = cv2.dilate(np.asarray(alpha), cv2.getStructuringElement(
         cv2.MORPH_ELLIPSE, (2*stroke+1, 2*stroke+1)))
-    import inpaint
     # Keep the original page and cached erase plan untouched on failure.
     crop = patch.copy()
-    # Copy just the context needed by inpaint_region, even on a long strip.
-    pad = max(w, h) + 32
-    left, upper = max(0, x-pad), max(0, y-pad)
-    restored = orig[upper:b+pad, left:r+pad].copy()
-    full = np.zeros(restored.shape[:2], np.uint8)
-    local = np.s_[y-upper-20:b-upper+20, x-left-20:r-left+20]
-    full[local] = mask
-    inpaint.inpaint_region(restored, full, (x-left, y-upper, r-left, b-upper))
-    cleaned = restored[local]
-    crop[mask != 0] = cleaned[mask != 0]
+    if flat is not None:
+        crop[mask != 0] = bg
+    else:
+        import inpaint
+        # Copy just the context needed by inpaint_region, even on a long strip.
+        pad = max(w, h) + 32
+        left, upper = max(0, x-pad), max(0, y-pad)
+        restored = orig[upper:b+pad, left:r+pad].copy()
+        full = np.zeros(restored.shape[:2], np.uint8)
+        local = np.s_[y-upper-20:b-upper+20, x-left-20:r-left+20]
+        full[local] = mask
+        inpaint.inpaint_region(restored, full, (x-left, y-upper, r-left, b-upper))
+        crop[mask != 0] = restored[local][mask != 0]
     panel = Image.fromarray(crop)
-    panel.paste("white", (20, 20, w+20, h+20), Image.fromarray(outline))
+    border = "black" if flat is not None and luminance(bg) < 128 else "white"
+    panel.paste(border, (20, 20, w+20, h+20), Image.fromarray(outline))
     fill = Image.fromarray(colors).resize((right-l, bottom-top), Image.Resampling.BILINEAR)
     panel.paste(fill, (l+20, top+20), alpha.crop(bounds))
     return panel, (x-20, y-20)

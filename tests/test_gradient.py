@@ -19,6 +19,45 @@ def panel(color, bg=(10, 10, 10)):
 
 
 class GradientTests(unittest.TestCase):
+    def test_flat_title_samples_many_hues_without_model_calls(self):
+        import colorsys
+        box = (40, 30, 220, 150)
+        title = dict(kind="bubble", box=box, bbox=box)
+        with patch("inpaint.inpaint_region") as run:
+            for hue in range(0, 360, 15):
+                color = tuple(round(c*255) for c in colorsys.hsv_to_rgb(hue/360, .87, 1))
+                bg = 0 if render.luminance(color) > 125 else 255
+                src = np.full((180, 260, 3), bg, np.uint8)
+                for x in range(60, 200, 30):
+                    src[50:130, x:x+19] = color
+                with self.subTest(hue=hue):
+                    panel, _ = render._gradient_title(src, [title], 0, "रुको!")
+                    self.assertTrue(np.all(np.asarray(panel) == color, axis=2).any())
+            run.assert_not_called()
+
+    def test_dark_multicolor_panel_keeps_both_ends(self):
+        src = np.full((180, 260, 3), (8, 12, 24), np.uint8)
+        for x in range(60, 200, 30):
+            src[50:130, x:x+19] = (x, 235, 255-x)
+        ink, bg = render._flat_title_ink(src)
+        self.assertEqual(bg, (8, 12, 24))
+        colors = title_palette(src, ink)
+        self.assertGreater(int(colors[0, -1, 0]) - int(colors[0, 0, 0]), 100)
+        self.assertGreater(int(colors[0, 0, 2]) - int(colors[0, -1, 2]), 100)
+        src[0, 0] = 200
+        self.assertIsNone(render._flat_title_ink(src))
+
+    def test_low_contrast_and_plain_ink_use_existing_renderer(self):
+        box = (40, 30, 220, 150)
+        title = dict(kind="bubble", box=box, bbox=box)
+        with patch("inpaint.inpaint_region") as run:
+            for fg in [(255, 235, 60), (0, 0, 0)]:
+                src = np.full((180, 260, 3), 255, np.uint8)
+                for x in range(60, 200, 30):
+                    src[50:130, x:x+19] = fg
+                self.assertIsNone(render._gradient_title(src, [title], 0, "रुको!"))
+            run.assert_not_called()
+
     def test_title_palette_tracks_direction_without_sampling_paper(self):
         ink = np.zeros((120, 240), bool)
         ink[5:53, 85:155] = True
@@ -51,7 +90,7 @@ class GradientTests(unittest.TestCase):
             self.assertIsNone(render._gradient_title(src, [title, dict(kind="free", box=(30, 30, 80, 80))], 0, "रुको!"))
             run.assert_not_called()
             result, pos = render._gradient_title(src, [title], 0, "रुको!")
-            run.assert_called_once()
+            run.assert_not_called()
             self.assertEqual(pos, (20, 10))
             self.assertTrue(np.any(np.array(result)[:,:,0] == 100))
             self.assertEqual(tuple(src[50, 60]), (100, 5, 80))

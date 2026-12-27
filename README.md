@@ -112,6 +112,8 @@ Corrections stay in this PC’s translation cache across refreshes and restarts.
 
 ### Reading and translation
 
+- **Solid panels** — On flat light or dark panels, large titles can use the original lettering's RGB colors and gradients. A direct background fill avoids an extra inpainting model call. Low contrast or uncertain colors fall back to the regular renderer.
+
 - **Gradient titles** — On supported colored titles, the server samples the original ink and applies its gradient to bold Hindi lettering with a white outline. Ambiguous layouts keep the regular renderer. To refresh a cached image, right-click it and select **Translate this page again**.
 
 - **MangaFire continuous reader (extension 2.14.0)** — Turn translation on in a chapter. The extension queues numbered pages in order and keeps Hindi on each page container when the site removes its original image. A temporary background frame loads the same chapter to find offscreen pages. This can use extra bandwidth and affect site reading progress. If discovery stalls, use **Translate full chapter** to retry. Single-page mode is outside this feature.
