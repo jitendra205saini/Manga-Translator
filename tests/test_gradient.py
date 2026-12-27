@@ -19,6 +19,53 @@ def panel(color, bg=(10, 10, 10)):
 
 
 class GradientTests(unittest.TestCase):
+    def test_outline_cleanup_protects_unrelated_highlight(self):
+        src = np.full((120, 220, 3), 140, np.uint8)
+        clean = src.copy()
+        for x in (35, 90, 145):
+            clean[20:100, x:x+32] = 250
+            src[20:100, x:x+32] = 250
+            src[24:96, x+4:x+28] = (18, 100, 210)
+        clean[10:16, 10:16] = 240
+        before = clean.copy()
+        ink, _ = render._art_sound_ink(src, clean)
+        self.assertTrue(ink[40, 45])
+        self.assertFalse(ink[12, 12])
+        repaired = render._sound_residue(src, clean)
+        self.assertLess(repaired[40, 45, 0], 170)
+        np.testing.assert_array_equal(repaired[10:16, 10:16], before[10:16, 10:16])
+        np.testing.assert_array_equal(clean, before)
+        self.assertIsNone(render._sound_residue(src, src))
+
+    def test_rotated_sound_on_texture_stays_inside_box(self):
+        yy, xx = np.indices((180, 260))
+        clean = np.stack((xx % 60, yy % 65, xx % 80), axis=2).astype(np.uint8)
+        for angle in (-18, 18):
+            letters = Image.new("RGBA", (260, 180))
+            draw = ImageDraw.Draw(letters)
+            for x in range(35, 225, 32):
+                for y in range(55, 125):
+                    draw.line((x, y, x+14, y), (245-3*(y-55), 220, 25+3*(y-55)))
+            layer = letters.rotate(-angle)
+            src = Image.fromarray(clean)
+            src.paste(layer, mask=layer)
+            tile = render._colored_sound(np.asarray(src), "धड़ाम!", angle, clean)
+            self.assertIsNotNone(tile)
+            out = Image.new("RGB", (280, 200))
+            self.assertTrue(render._angled_sound(out, "धड़ाम!", (10, 10, 270, 190),
+                                                 None, angle, 0, tile))
+            pixels = np.asarray(out).astype(int)
+            self.assertFalse(pixels[:10].any() or pixels[190:].any())
+            self.assertFalse(pixels[:, :10].any() or pixels[:, 270:].any())
+            y, x = np.where(pixels[:, :, 1] > 170)
+            self.assertGreater(np.corrcoef(x, y)[0, 1] * np.sign(angle), .25)
+            self.assertGreater((pixels[..., 0] - pixels[..., 2]).max(), 90)
+            self.assertGreater((pixels[..., 2] - pixels[..., 0]).max(), 90)
+            mixed = clean.copy()
+            mixed[0, 0] = 255
+            self.assertIsNone(render._colored_sound(np.asarray(src), "धड़ाम!", angle, mixed))
+            self.assertIsNone(render._art_sound_ink(clean, clean))
+
     def test_sound_uses_source_gradient_and_stroke_weight(self):
         for width, weight in [(8, b"Bold"), (19, b"ExtraBold")]:
             src = np.full((120, 240, 3), 10, np.uint8)

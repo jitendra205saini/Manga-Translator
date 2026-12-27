@@ -833,17 +833,18 @@ def _derotate_box(box, deg):
     return (int(cx - w / 2), int(cy - h / 2), int(cx + w / 2), int(cy + h / 2))
 
 
-def _angled_sound(out, text, box, fg, angle, sigma):
+def _angled_sound(out, text, box, fg, angle, sigma, tile=None):
     """Rotate the full outline first, then fit visible ink inside the target."""
     from PIL import Image, ImageFilter
     x, y, right, bottom = box
     w, h = right - x, bottom - y
     if min(w, h) < 2:
         return False
-    l, t, r, b = _derotate_box(box, angle)
-    tile = Image.new("RGBA", (r - l + 4, b - t + 4))
-    if not draw_sfx(ImageDraw.Draw(tile), text, (2, 2, tile.width-2, tile.height-2), fg):
-        return False
+    if tile is None:
+        l, t, r, b = _derotate_box(box, angle)
+        tile = Image.new("RGBA", (r - l + 4, b - t + 4))
+        if not draw_sfx(ImageDraw.Draw(tile), text, (2, 2, tile.width-2, tile.height-2), fg):
+            return False
     tile = tile.rotate(-angle, resample=Image.Resampling.BICUBIC, expand=True)
     if sigma:
         tile = tile.filter(ImageFilter.GaussianBlur(sigma))
@@ -925,21 +926,132 @@ def title_palette(patch, ink):
     return np.clip(np.rint(palette), 0, 255).astype(np.uint8)
 
 
-def _colored_sound(patch, text):
-    """Fit isolated, upright SFX on plain panels without another erase pass."""
+def _art_sound_ink(patch, cleaned):
+    """Sample only saturated strokes already removed by the cleanup pass."""
+    gray = cv2.cvtColor(cleaned, cv2.COLOR_RGB2GRAY)
+    low, high = cv2.minMaxLoc(gray)[:2]
+    src = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
+    if high > 100 and low < 155:
+        # White outlines can keep darker lettering legible on mixed artwork.
+        # Only sample enclosed regions that actually changed during cleanup.
+        white = cv2.inRange(patch, (225, 225, 225), (255, 255, 255))
+        if not .02 < cv2.countNonZero(white) / white.size < .35:
+            return None
+        enclosed = cv2.morphologyEx(white, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        outside = cv2.copyMakeBorder(enclosed, 1, 1, 1, 1, cv2.BORDER_CONSTANT)
+        cv2.floodFill(outside, None, (0, 0), 255)
+        inside = outside[1:-1, 1:-1] == 0
+        changed = cv2.inRange(cv2.absdiff(patch, cleaned), (0, 0, 0), (22, 22, 22)) == 0
+        ink = inside & changed & (src < 190)
+        if not .055 < ink.mean() < .48:
+            return None
+        a, b, c = cv2.split(patch)
+        chroma = cv2.subtract(cv2.max(cv2.max(a, b), c), cv2.min(cv2.min(a, b), c))
+        if np.count_nonzero(ink & (chroma >= 40)) < .65 * np.count_nonzero(ink):
+            return None
+        # Reject exposed artwork inside counters (e.g. the hole of an O).
+        saturation = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)[:, :, 1]
+        ink &= saturation >= 100
+        if ink.mean() < .055:
+            return None
+        return ink, (255,)*3
+    delta = cv2.subtract(src, gray) if high <= 100 else cv2.subtract(gray, src)
+    ink = delta >= 75
+    if not .055 < ink.mean() < .48:
+        return None
+    if ink[0].any() or ink[-1].any() or ink[:, 0].any() or ink[:, -1].any():
+        return None
+    a, b, c = cv2.split(patch)
+    chroma = cv2.subtract(cv2.max(cv2.max(a, b), c), cv2.min(cv2.min(a, b), c))
+    if np.count_nonzero(ink & (chroma >= 45)) < .9 * np.count_nonzero(ink):
+        return None
+    return ink, (int(high if high <= 100 else low),)*3
+
+
+def _sound_residue(patch, cleaned):
+    """Repair white silhouettes left by a fill on textured backgrounds."""
+    white = cv2.inRange(cleaned, (220, 220, 220), (255, 255, 255))
+    if not .05 < white.mean()/255 < .45:
+        return None
+    original = cv2.inRange(patch, (225, 225, 225), (255, 255, 255))
+    if not .02 < original.mean()/255 < .35:
+        return None
+    changed = cv2.inRange(cv2.absdiff(patch, cleaned), (0, 0, 0), (25, 25, 25)) == 0
+    if np.count_nonzero(changed & (white > 0)) < .06 * white.size:
+        return None
+    if white[0].any() or white[-1].any() or white[:, 0].any() or white[:, -1].any():
+        return None
+    h, w = white.shape
+    # Keep separate highlights out of the repair and recover background
+    # visible through counters of outlined letters.
+    seed = (changed & (white > 0) & (cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)[:, :, 1] >= 100))
+    if seed.mean() < .055:
+        return None
+    count, labels = cv2.connectedComponents(white)
+    selected = np.bincount(labels[seed], minlength=count) >= 20
+    white = selected[labels].astype(np.uint8) * 255
+    near = cv2.dilate(seed.astype(np.uint8), np.ones((19, 19), np.uint8))
+    mask = cv2.dilate(white & (near * 255), np.ones((7, 7), np.uint8))
+    restored = cleaned.copy()
+    cv2.copyTo(patch, white & ((1-near)*255) & (changed.astype(np.uint8)*255), restored)
+    size = (max(1, w//4), max(1, h//4))
+    small = cv2.resize(restored, size, interpolation=cv2.INTER_AREA)
+    holes = cv2.resize(mask, size, interpolation=cv2.INTER_AREA)
+    fill = cv2.inpaint(small, holes, 3, cv2.INPAINT_NS)
+    cv2.copyTo(cv2.resize(fill, (w, h)), mask, restored)
+    return restored
+
+
+def _colored_sound(patch, text, angle=0, cleaned=None):
+    """Sample in lettering coordinates, keeping page artwork untouched."""
     from PIL import Image
     h, w = patch.shape[:2]
     if min(h, w) < 48 or h*w > 500000:
         return None
     flat = _flat_title_ink(patch)
+    if flat is None and cleaned is not None:
+        flat = _art_sound_ink(patch, cleaned)
     if flat is None:
         return None
     ink, bg = flat
     binary = ink.astype(np.uint8)
+    if angle:
+        # Bound the transformed ink instead of clipping long diagonal words.
+        matrix = cv2.getRotationMatrix2D((w/2, h/2), angle, 1.)
+        points = cv2.findNonZero(binary).reshape(-1, 2)
+        rotated = points @ matrix[:, :2].T + matrix[:, 2]
+        x, y = np.floor(rotated.min(axis=0))
+        iw, ih = map(int, np.ceil(rotated.max(axis=0)) - (x, y) + 1)
+        if min(iw, ih) < 16 or iw*ih > 500000:
+            return None
+        matrix[:, 2] -= (x, y)
+        binary = cv2.warpAffine(binary, matrix, (iw, ih), flags=cv2.INTER_NEAREST)
+        patch = cv2.warpAffine(patch, matrix, (iw, ih))
+        ink = binary.astype(bool)
+        w, h = iw + 12, ih + 12
     stats = cv2.connectedComponentsWithStats(binary)[2][1:]
     if np.count_nonzero(stats[:, cv2.CC_STAT_AREA] >= max(20, ink.size//500)) < 2:
         return None
     colors = title_palette(patch, ink)
+    if colors is None and angle:
+        # Slanted strokes leave empty corners. Interpolate a horizontal
+        # gradient only when columns have consistent interior colors.
+        core = cv2.erode(binary, None)
+        rows, cols = np.nonzero(core)
+        if len(cols) < 100:
+            return None
+        counts = np.bincount(cols)
+        valid = np.flatnonzero(counts >= 3)
+        if len(valid) < .5 * iw:
+            return None
+        samples = patch[rows, cols].astype(np.float32)
+        means = np.stack([np.bincount(cols, channel) for channel in samples.T], axis=1)
+        means /= np.maximum(counts[:, None], 1)
+        if np.mean(np.abs(samples - means[cols]).max(axis=1) > 35) > .10:
+            return None
+        colors = np.stack([np.interp(np.arange(iw), valid, channel[valid])
+                           for channel in means.T], axis=1).astype(np.uint8)[None]
+        colors = cv2.GaussianBlur(colors, (9, 1), 2)
     if colors is None:
         return None
     contrast = cv2.cvtColor(colors, cv2.COLOR_RGB2GRAY).astype(np.int16) - luminance(bg)
@@ -1245,12 +1357,19 @@ def render_ml(img, groups, texts, pre=None):
         if not text:
             continue
         sigma = text_blur(orig, ebox)
-        if sfx and kind == "box" and not angle and not sigma:
+        if sfx and kind == "box" and not sigma:
             x0, y0, x1, y1 = ebox
-            tile = _colored_sound(orig[y0:y1, x0:x1], text)
+            tile = _colored_sound(orig[y0:y1, x0:x1], text, angle, arr[y0:y1, x0:x1])
             if tile is not None:
-                out.paste(tile, ebox, tile)
-                continue
+                repair = _sound_residue(orig[y0:y1, x0:x1], arr[y0:y1, x0:x1])
+                if repair is not None:
+                    changed = np.any(repair != arr[y0:y1, x0:x1], axis=2)
+                    out.paste(Image.fromarray(repair), ebox, Image.fromarray(changed))
+                if not angle:
+                    out.paste(tile, ebox, tile)
+                    continue
+                if _angled_sound(out, text, ebox, None, angle, sigma, tile):
+                    continue
         fg = _pick_fg(orig, ebox, bg)
         if not sfx and not rows and fg == (255, 255, 255) and max(bg) <= 45:
             x0, y0, x1, y1 = ebox
