@@ -19,6 +19,42 @@ def panel(color, bg=(10, 10, 10)):
 
 
 class GradientTests(unittest.TestCase):
+    def test_title_edges_sample_blended_colors_without_inpainting(self):
+        box = (40, 30, 220, 150)
+        title = dict(kind="bubble", box=box, bbox=box)
+        for dx, dy, rings in [
+            (0, 0, [(215, 175, 190)] * 3),
+            (0, 0, [(20, 120, 145), (16, 90, 100), (13, 60, 80), (10, 35, 50)]),
+            (4, 3, [(100, 70, 90)]),
+            (-3, -2, [(95, 65, 80)]),
+        ]:
+            src = np.full((180, 260, 3), 10, np.uint8)
+            for x in range(60, 200, 30):
+                for radius, color in reversed(list(enumerate(rings, 1))):
+                    d = 0 if dx or dy else radius
+                    src[50+dy-d:130+dy+d, x+dx-d:x+dx+19+d] = color
+                src[50:130, x:x+19] = (40, 230, 255)
+            effects = []
+            render._flat_title_ink(src[10:170, 20:240], effects)
+            self.assertEqual(effects[0][0], (dx, dy))
+            np.testing.assert_array_equal(effects[0][1], rings)
+            with patch("inpaint.inpaint_region") as run:
+                output, _ = render._gradient_title(src, [title], 0, "रुको!")
+                run.assert_not_called()
+            for color in rings:
+                self.assertTrue(np.all(np.asarray(output) == color, axis=2).any())
+
+    def test_broad_or_inconsistent_edges_are_ignored(self):
+        src = np.full((100, 100, 3), 10, np.uint8)
+        core = np.zeros(src.shape[:2], bool)
+        core[25:75, 25:75] = True
+        src[17:83, 17:83] = 180
+        self.assertIsNone(render._edge_effect(src, core, (10,)*3))
+        src[:] = 10
+        src[22:78, 22:78] = 180
+        src[22:25] = 90
+        self.assertIsNone(render._edge_effect(src, core, (10,)*3))
+
     def test_flat_title_samples_many_hues_without_model_calls(self):
         import colorsys
         box = (40, 30, 220, 150)

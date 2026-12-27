@@ -925,7 +925,62 @@ def title_palette(patch, ink):
     return np.clip(np.rint(palette), 0, 255).astype(np.uint8)
 
 
-def _flat_title_ink(patch):
+def _edge_effect(patch, core, bg):
+    """Measure up to six pixels outside the ink, using cardinal silhouette edges."""
+    profiles = []
+    for axis in (0, 1):
+        lines = core if axis else core.T
+        rows = np.flatnonzero(lines.any(axis=1))
+        if len(rows) < 20:
+            return None
+        sample = lines[rows]
+        for sign in (-1, 1):
+            ends = (sample.argmax(1) if sign < 0 else
+                    sample.shape[1] - 1 - sample[:, ::-1].argmax(1))
+            # Diagonal edges exaggerate thickness along a scanline.
+            straight = np.flatnonzero((rows[2:] - rows[:-2] == 2) &
+                                      (ends[2:] == ends[:-2]) &
+                                      (ends[2:] == ends[1:-1])) + 1
+            if len(straight) < 10:
+                return None
+            keep = straight[::(len(straight)+63)//64]
+            pos = rows[keep, None]
+            offsets = ends[keep, None] + sign * np.arange(1, 8)
+            if offsets.min() < 0 or offsets.max() >= sample.shape[1]:
+                return None
+            values = (patch[pos, offsets] if axis else patch[offsets, pos]).astype(np.int16)
+            profile = np.median(values, axis=0).astype(np.int16)
+            if (np.abs(values - profile).max(axis=2) <= 20).mean() < .68:
+                return None
+            profiles.append(profile)
+    profiles = np.array(profiles)
+    visible = np.abs(profiles - bg).max(axis=2) > 12
+    widths = visible.sum(axis=1)
+    if widths.max() < 2 or widths.max() > 6 or np.any(np.diff(visible.astype(int)) > 0):
+        return None
+    if widths.min() >= 2 and np.ptp(widths) <= 1:
+        rings = profiles[:, :widths.min()]
+        if np.ptp(rings[:, 1:], axis=0).max() > 30 or np.ptp(rings[:, 0], axis=0).max() > 85:
+            return None
+        return (0, 0), np.median(rings, axis=0).astype(np.uint8)
+    # A drop shadow extends on only one side of each axis.
+    # Ignore a one-pixel antialias fringe opposite the shadow.
+    top, bottom, left, right = (int(w) if w > 1 else 0 for w in widths)
+    if min(top, bottom) or min(left, right):
+        return None
+    shadow = profiles[visible & (widths[:, None] > 1)]
+    median = np.median(shadow, axis=0)
+    for side, width in enumerate(widths):
+        if width > 2 and np.max(np.abs(profiles[side, width-1] - median)) > 30:
+            visible[side, width-1] = False
+    top, bottom, left, right = map(int, visible.sum(axis=1) * (widths > 1))
+    shadow = profiles[visible & (widths[:, None] > 1)]
+    if np.ptp(shadow, axis=0).max() > 30:
+        return None
+    return (right-left, bottom-top), np.median(shadow, axis=0, keepdims=True).astype(np.uint8)
+
+
+def _flat_title_ink(patch, effects=None):
     """Find colored lettering on a solid panel, without a second model pass."""
     bg = tuple(map(int, patch[0, 0]))
     edges = np.concatenate((patch[0], patch[-1], patch[:, 0], patch[:, -1]))
@@ -936,11 +991,26 @@ def _flat_title_ink(patch):
     ink = distance > 48
     if not .10 < ink.mean() < .48:
         return None
+    # A second flat ink color or a soft halo can be part of the lettering.
+    red, green, blue = cv2.split(patch)
+    chroma = cv2.subtract(cv2.max(cv2.max(red, green), blue), cv2.min(cv2.min(red, green), blue))
+    if effects is not None and max(bg)-min(bg) <= 12:
+        peak = int(chroma.max())
+        if peak >= 65:
+            core = ink & (chroma >= (7 * peak + 9) // 10)
+            count = np.count_nonzero(core)
+            if .10 * ink.size <= count < .98 * np.count_nonzero(distance > 12):
+                effect = _edge_effect(patch, core, bg)
+                if effect is not None:
+                    # Never erase unrelated artwork outside the sampled halo.
+                    halo = cv2.dilate(core.astype(np.uint8), np.ones((13, 13), np.uint8))
+                    if not np.any((distance > 12) & (halo == 0)):
+                        effects.append(effect)
+                        return core, bg
     # Reject texture, low-contrast shading and ordinary monochrome dialogue.
     if np.count_nonzero((distance > 8) & ~ink) > .04 * ink.size:
         return None
-    pixels = patch[ink]
-    if np.count_nonzero(np.ptp(pixels, axis=1) > 24) < .6 * len(pixels):
+    if np.count_nonzero(ink & (chroma > 24)) < .6 * np.count_nonzero(ink):
         return None
     return ink, bg
 
@@ -964,7 +1034,8 @@ def _gradient_title(orig, groups, i, text):
         return None
     patch = orig[y-20:b+20, x-20:r+20]
     gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
-    flat = _flat_title_ink(patch)
+    effects = []
+    flat = _flat_title_ink(patch, effects)
     if flat is not None:
         ink, bg = flat
     else:
@@ -1004,10 +1075,9 @@ def _gradient_title(orig, groups, i, text):
         return None
     l, top, right, bottom = bounds
     stroke = max(2, min(5, h // 65))
-    if min(l, top, w-right, h-bottom) < stroke:
+    margin = len(effects[0][1]) if effects and effects[0][0] == (0, 0) else stroke
+    if min(l, top, w-right, h-bottom) < margin:
         return None
-    outline = cv2.dilate(np.asarray(alpha), cv2.getStructuringElement(
-        cv2.MORPH_ELLIPSE, (2*stroke+1, 2*stroke+1)))
     # Keep the original page and cached erase plan untouched on failure.
     crop = patch.copy()
     if flat is not None:
@@ -1025,7 +1095,20 @@ def _gradient_title(orig, groups, i, text):
         crop[mask != 0] = restored[local][mask != 0]
     panel = Image.fromarray(crop)
     border = "black" if flat is not None and luminance(bg) < 128 else "white"
-    panel.paste(border, (20, 20, w+20, h+20), Image.fromarray(outline))
+    if effects:
+        # The measured RGB already includes opacity over this same flat background.
+        (dx, dy), rings = effects[0]
+        for radius, color in reversed(list(enumerate(rings, 1))):
+            if dx or dy:
+                layer = alpha
+            else:
+                kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*radius+1, 2*radius+1))
+                layer = Image.fromarray(cv2.dilate(np.asarray(alpha), kernel))
+            panel.paste(tuple(map(int, color)), (20+dx, 20+dy, w+20+dx, h+20+dy), layer)
+    else:
+        outline = cv2.dilate(np.asarray(alpha), cv2.getStructuringElement(
+            cv2.MORPH_ELLIPSE, (2*stroke+1, 2*stroke+1)))
+        panel.paste(border, (20, 20, w+20, h+20), Image.fromarray(outline))
     fill = Image.fromarray(colors).resize((right-l, bottom-top), Image.Resampling.BILINEAR)
     panel.paste(fill, (l+20, top+20), alpha.crop(bounds))
     return panel, (x-20, y-20)
