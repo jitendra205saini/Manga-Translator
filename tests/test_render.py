@@ -13,6 +13,29 @@ from PIL import Image, ImageDraw
 
 
 class Rendering(unittest.TestCase):
+    def test_divider_and_deep_notch_do_not_hide_hindi(self):
+        for end in (165, 240):
+            mask = r._ellipse_mask(240, 170)
+            mask[65:100, :end] = 0
+            im = Image.new("RGBA", (260, 190))
+            text = "मुझे तुम्हारी बहुत फ़िक्र हो रही थी…"
+            self.assertTrue(r.draw_in_mask(ImageDraw.Draw(im), text, mask, 10, 10,
+                                           (0, 0, 0), (255, 255, 255), 32))
+            allowed = np.zeros((190, 260), bool)
+            allowed[10:180, 10:250] = mask
+            self.assertFalse(np.asarray(im)[:, :, 3][~allowed].any())
+            l, t, right, bottom = im.getbbox()
+            self.assertGreaterEqual(bottom-t, 20)
+            self.assertGreaterEqual(right-l, 50)
+
+    def test_shaped_fallback_stays_inside_small_box(self):
+        im = Image.new("RGBA", (120, 80))
+        self.assertTrue(r.draw_in_box(ImageDraw.Draw(im),
+                                       "तुम्हें ज़िम्मेदारियाँ सँभालनी होंगी, समझे?",
+                                       (20, 15, 100, 45), (0, 0, 0), (255, 255, 255), 20))
+        l, t, right, bottom = im.getbbox()
+        self.assertTrue(20 <= l < right <= 100 and 15 <= t < bottom <= 45)
+
     def test_angled_sound_preserves_both_ends(self):
         def edges(draw, text, box, fg):
             x, y, right, bottom = box

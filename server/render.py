@@ -236,6 +236,8 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False, weigh
     from PIL import Image
     if not text.strip() or min(w, h) < 2:
         return False
+    alternate = None
+    max_block = h
     if area is None:
         cx, cy, width = w / 2, h / 2, w
     else:
@@ -244,6 +246,20 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False, weigh
             return False
         cx, cy = xs.mean(), ys.mean()
         width = int(xs.max() - xs.min() + 1)
+        # A divider or an inward notch can put the centroid in empty space.
+        # Keep the normal layout candidate and try the broadest band too.
+        center_row = int(cy)
+        if not area[center_row, int(cx)] or np.count_nonzero(area[center_row]) < width * .55:
+            spans = np.count_nonzero(area, axis=1)
+            # A narrow divider may fit inside the inter-line gap.
+            occupied = cv2.morphologyEx((spans > 0).astype(np.uint8)[:, None],
+                                        cv2.MORPH_CLOSE, np.ones((5, 1), np.uint8))
+            runs = np.flatnonzero(np.diff(occupied.ravel() > 0, prepend=False, append=False))
+            max_block = int(np.max(runs[1::2] - runs[::2]))
+            edges = np.flatnonzero(np.diff(spans >= spans.max() * .6, prepend=False, append=False))
+            start, end = max(zip(edges[::2], edges[1::2]),
+                             key=lambda ab: spans[ab[0]:ab[1]].sum())
+            alternate = (int(start) + int(end)) // 2
     top_size = min(110, h * 2) if sfx else min(48, max(14, (thickness or 32) * 1.5), h * 2)
 
     def layout(size):
@@ -270,7 +286,7 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False, weigh
                 return None
             heights = [measure(line)[3] - measure(line)[1] for line in lines]
             total = sum(heights) + gap * (len(lines) - 1)
-            if total > h:
+            if total > max_block:
                 return None
             y = min(h - total, max(0, round(cy - total / 2)))
             capacities = []
@@ -297,7 +313,7 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False, weigh
                     continue
                 words = " ".join(lines).split()
                 for count in (len(lines), len(lines) + 1):
-                    if count in counts or count * size * .8 > h:
+                    if count in counts or count * size * .8 > max_block:
                         continue
                     counts.add(count)
                     oval = _oval_lines(draw, words, font, count, lengths)
@@ -310,11 +326,14 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False, weigh
             tried.add(lines)
             boxes = [measure(line) for line in lines]
             total = sum(b - t for _, t, _, b in boxes) + gap * (len(lines) - 1)
-            if total > h:
+            if total > max_block:
                 continue
             mid = min(h - total, max(0, round(cy - total / 2)))
             step = min(size // 3, (h - total) // 2)
             offsets = (0, -step, step) if area is not None and step else (0,)
+            if alternate is not None:
+                extra = alternate - total // 2 - mid
+                offsets = (extra,) + tuple(o for o in offsets if o != extra)
             for offset in offsets:
                 y = mid + offset
                 if y < 0 or y + total > h:
@@ -367,16 +386,32 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False, weigh
     # A long unbreakable word can exceed even the minimum font. Scale
     # the complete shaped block together so no conjunct is split.
     font = get_font(18, weight or (b"ExtraBold" if sfx else b"SemiBold"))
-    lines = balanced_wrap(draw, text, font, max(40, width * 1.6))
-    boxes = [draw.textbbox((0, 0), line, font=font, stroke_width=1) for line in lines]
-    tw = max(1, max(r-l for l, t, r, b in boxes))
-    th = sum(b-t+2 for l, t, r, b in boxes)
-    options = []
+    slots = []
     for height in sorted({max(1, int(h * f)) for f in (1, .9, .75, .6, .45, .3, .15)}):
-        y = min(h-height, max(0, round(cy-height/2)))
-        a, b = _slot(area, y, height, w, cx)
-        options.append((min((b-a)/tw, height/th, 1), int(a), int(b), y, height))
-    scale, a, b, y, height = max(options)
+        for center in (cy,) if alternate is None else (cy, alternate):
+            y = min(h-height, max(0, round(center-height/2)))
+            a, b = _slot(area, y, height, w, cx)
+            slots.append((int(a), int(b), y, height))
+    # Choose the largest readable scale before rasterizing the shaped block.
+    best = None
+    lengths, bounds, seen = {}, {}, set()
+    factors = (1.6,) if sfx or " " not in text else (1.6, 1, 2.2, .75)
+    for factor in factors:
+        lines = tuple(balanced_wrap(draw, text, font, max(40, width * factor), lengths))
+        if lines in seen:
+            continue
+        seen.add(lines)
+        for line in lines:
+            if line not in bounds:
+                bounds[line] = draw.textbbox((0, 0), line, font=font, stroke_width=1)
+        boxes = [bounds[line] for line in lines]
+        tw = max(1, max(r-l for l, t, r, b in boxes))
+        th = sum(b-t+2 for l, t, r, b in boxes)
+        option = max((min((b-a)/tw, height/th, 1), a, b, y, height)
+                     for a, b, y, height in slots)
+        if best is None or option[0] > best[0][0]:
+            best = option, lines, boxes, tw, th
+    (scale, a, b, y, height), lines, boxes, tw, th = best
     if scale <= 0:
         return False
     tile = Image.new("RGBA", (tw, th))
