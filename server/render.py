@@ -994,8 +994,11 @@ def _flat_title_ink(patch, effects=None):
     # A second flat ink color or a soft halo can be part of the lettering.
     red, green, blue = cv2.split(patch)
     chroma = cv2.subtract(cv2.max(cv2.max(red, green), blue), cv2.min(cv2.min(red, green), blue))
-    if effects is not None and max(bg)-min(bg) <= 12:
-        peak = int(chroma.max())
+    if effects is not None:
+        # Saturated panels can have stronger chroma than the lettering.
+        # Use only candidate ink to set the threshold on colored backgrounds.
+        peak = (int(chroma.max()) if max(bg)-min(bg) <= 12 else
+                int(cv2.minMaxLoc(chroma, mask=ink.view(np.uint8))[1]))
         if peak >= 65:
             core = ink & (chroma >= (7 * peak + 9) // 10)
             count = np.count_nonzero(core)

@@ -19,6 +19,24 @@ def panel(color, bg=(10, 10, 10)):
 
 
 class GradientTests(unittest.TestCase):
+    def test_saturated_background_does_not_set_ink_threshold(self):
+        box = (40, 30, 220, 150)
+        title = dict(kind="bubble", box=box, bbox=box)
+        for bg, fg in [((0, 0, 240), (140, 240, 180)),
+                       ((255, 240, 0), (40, 20, 130))]:
+            src = np.full((180, 260, 3), bg, np.uint8)
+            edge = (150, 130, 140)
+            for x in range(60, 200, 30):
+                src[47:133, x-3:x+22] = edge
+                src[50:130, x:x+19] = fg
+            with patch("inpaint.inpaint_region") as run:
+                output, _ = render._gradient_title(src, [title], 0, "रुको!")
+                run.assert_not_called()
+            for color in (bg, edge, fg):
+                self.assertTrue(np.all(np.asarray(output) == color, axis=2).any())
+            src[10, 50:80] = (120, 90, 90)
+            self.assertIsNone(render._flat_title_ink(src[10:170, 20:240], []))
+
     def test_title_edges_sample_blended_colors_without_inpainting(self):
         box = (40, 30, 220, 150)
         title = dict(kind="bubble", box=box, bbox=box)
