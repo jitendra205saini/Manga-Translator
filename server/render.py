@@ -231,7 +231,7 @@ def _oval_lines(draw, words, font, count, lengths, capacities=None):
     return tuple(" ".join(words[a:b]) for a, b in zip((0,) + breaks, breaks))
 
 
-def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False):
+def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False, weight=None):
     """Fit actual shaped glyphs, including vowel marks and strokes."""
     from PIL import Image
     if not text.strip() or min(w, h) < 2:
@@ -247,7 +247,7 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False):
     top_size = min(110, h * 2) if sfx else min(48, max(14, (thickness or 32) * 1.5), h * 2)
 
     def layout(size):
-        font = get_font(size, b"ExtraBold" if sfx else b"SemiBold")
+        font = get_font(size, weight or (b"ExtraBold" if sfx else b"SemiBold"))
         stroke = max(1, size // (8 if sfx else 12))
         gap = max(1, size // 10)
         tried = set()
@@ -366,7 +366,7 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False):
 
     # A long unbreakable word can exceed even the minimum font. Scale
     # the complete shaped block together so no conjunct is split.
-    font = get_font(18, b"ExtraBold" if sfx else b"SemiBold")
+    font = get_font(18, weight or (b"ExtraBold" if sfx else b"SemiBold"))
     lines = balanced_wrap(draw, text, font, max(40, width * 1.6))
     boxes = [draw.textbbox((0, 0), line, font=font, stroke_width=1) for line in lines]
     tw = max(1, max(r-l for l, t, r, b in boxes))
@@ -925,6 +925,51 @@ def title_palette(patch, ink):
     return np.clip(np.rint(palette), 0, 255).astype(np.uint8)
 
 
+def _colored_sound(patch, text):
+    """Fit isolated, upright SFX on plain panels without another erase pass."""
+    from PIL import Image
+    h, w = patch.shape[:2]
+    if min(h, w) < 48 or h*w > 500000:
+        return None
+    flat = _flat_title_ink(patch)
+    if flat is None:
+        return None
+    ink, bg = flat
+    binary = ink.astype(np.uint8)
+    stats = cv2.connectedComponentsWithStats(binary)[2][1:]
+    if np.count_nonzero(stats[:, cv2.CC_STAT_AREA] >= max(20, ink.size//500)) < 2:
+        return None
+    colors = title_palette(patch, ink)
+    if colors is None:
+        return None
+    contrast = cv2.cvtColor(colors, cv2.COLOR_RGB2GRAY).astype(np.int16) - luminance(bg)
+    if contrast.min() < 65 and contrast.max() > -65:
+        return None
+    # Estimate stroke width relative to the lettering, independent of padding.
+    _, _, _, height = cv2.boundingRect(binary)
+    area = cv2.countNonZero(binary)
+    perimeter = area - cv2.countNonZero(cv2.erode(binary, None))
+    weight = b"Bold" if area < perimeter * height * .07 else b"ExtraBold"
+    alpha = Image.new("L", (w, h))
+    if not _typeset(ImageDraw.Draw(alpha), text, None, 0, 0, w, h, 255, 0, h,
+                    sfx=True, weight=weight):
+        return None
+    bounds = alpha.getbbox()
+    if not bounds:
+        return None
+    l, t, r, b = bounds
+    stroke = min(l, t, w-r, h-b, max(1, (b-t)//16))
+    if not stroke:
+        return None
+    size = 2*stroke+1
+    outline = cv2.dilate(np.asarray(alpha), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)))
+    tile = Image.new("RGBA", (w, h), "black" if contrast.min() > 0 else "white")
+    tile.putalpha(Image.fromarray(outline))
+    fill = Image.fromarray(colors).resize((r-l, b-t), Image.Resampling.BILINEAR)
+    tile.paste(fill, bounds, alpha.crop(bounds))
+    return tile
+
+
 def _edge_effect(patch, core, bg):
     """Measure up to six pixels outside the ink, using cardinal silhouette edges."""
     profiles = []
@@ -1199,11 +1244,17 @@ def render_ml(img, groups, texts, pre=None):
         text = text.replace("\x01", "").strip()
         if not text:
             continue
+        sigma = text_blur(orig, ebox)
+        if sfx and kind == "box" and not angle and not sigma:
+            x0, y0, x1, y1 = ebox
+            tile = _colored_sound(orig[y0:y1, x0:x1], text)
+            if tile is not None:
+                out.paste(tile, ebox, tile)
+                continue
         fg = _pick_fg(orig, ebox, bg)
         if not sfx and not rows and fg == (255, 255, 255) and max(bg) <= 45:
             x0, y0, x1, y1 = ebox
             fg = _panel_color(orig[y0:y1, x0:x1], bg, fg)
-        sigma = text_blur(orig, ebox)
         fgc = fg
         name = rows if isinstance(rows, dict) else None
         if name:

@@ -19,6 +19,23 @@ def panel(color, bg=(10, 10, 10)):
 
 
 class GradientTests(unittest.TestCase):
+    def test_sound_uses_source_gradient_and_stroke_weight(self):
+        for width, weight in [(8, b"Bold"), (19, b"ExtraBold")]:
+            src = np.full((120, 240, 3), 10, np.uint8)
+            for x in range(20, 220, 32):
+                src[20:100, x:x+width] = np.linspace(
+                    (250, 210, 30), (30, 225, 250), 80)[:, None, :]
+            with patch.object(render, "_typeset", wraps=render._typeset) as typeset:
+                tile = render._colored_sound(src, "धड़ाम!")
+                self.assertEqual(typeset.call_args.kwargs["weight"], weight)
+            pixels = np.asarray(tile).astype(int)
+            self.assertGreater((pixels[:, :, 0] - pixels[:, :, 2]).max(), 100)
+            self.assertGreater((pixels[:, :, 2] - pixels[:, :, 0]).max(), 100)
+            self.assertEqual(tile.getpixel((0, 0))[3], 0)
+            src[0, 10] = 245
+            self.assertIsNone(render._colored_sound(src, "धड़ाम!"))
+        self.assertIsNone(render._colored_sound(src[:30], "धड़ाम!"))
+
     def test_dark_texture_reuses_cleanup_only_under_ink(self):
         box = (40, 30, 220, 150)
         title = dict(kind="bubble", box=box, bbox=box)
