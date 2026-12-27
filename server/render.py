@@ -866,6 +866,141 @@ def _pick_fg(orig, ebox, bg):
     return (0, 0, 0) if luminance(bg) > 128 else (255, 255, 255)
 
 
+def _relative_light(rgb):
+    v = np.asarray(rgb, dtype=float) / 255
+    linear = np.where(v <= .04045, v / 12.92, ((v + .055) / 1.055) ** 2.4)
+    return float(linear @ [.2126, .7152, .0722])
+
+
+def _panel_color(crop, background, current):
+    """Only recover discarded chromatic ink on a uniform dark panel."""
+    h, w = crop.shape[:2]
+    if current != (255, 255, 255) or min(w, h) < 16 or max(background) > 45:
+        return current
+    delta = np.abs(crop.astype(np.int16) - background).max(axis=2)
+    if max(delta[0].max(), delta[-1].max(), delta[:, 0].max(), delta[:, -1].max()) > 12:
+        return current
+    ink = crop[delta > 40]
+    if not .01 <= len(ink) / (w * h) <= .32:
+        return current
+    color = tuple(map(int, np.median(ink, axis=0)))
+    if max(color) - min(color) < 60:
+        return current
+    # Antialiased edges should lie between the ink and background colors.
+    vector = np.subtract(color, background, dtype=float)
+    pixels = ink.astype(float) - background
+    coverage = np.clip((pixels @ vector) / (vector @ vector), 0, 1)
+    if (np.abs(pixels - coverage[:, None] * vector).max(axis=1) <= 12).mean() < .98:
+        return current
+    contrast = (_relative_light(color) + .05) / (_relative_light(background) + .05)
+    return color if contrast >= 4.5 else current
+
+
+def title_palette(patch, ink):
+    """Sample only stroke interiors. Interpolate in both axes across letter gaps."""
+    core = cv2.erode(ink.astype(np.uint8), np.ones((3, 3), np.uint8))
+    if core.sum() < 100:
+        return None
+    x, y, w, h = cv2.boundingRect(core)
+    weight = core[y:y+h, x:x+w].astype(np.float32)
+    samples = patch[y:y+h, x:x+w].astype(np.float32) * weight[..., None]
+    def smooth(arr):
+        grid = cv2.resize(arr, (48, 32), interpolation=cv2.INTER_AREA)
+        return cv2.GaussianBlur(grid, (0, 0), 2.0)
+    density = smooth(weight)
+    rgb = smooth(samples)
+    if density.min() < .001:
+        # Short centered lines leave corners empty. Use a row average only
+        # when the measured ink in each row is already nearly uniform.
+        if density.mean(axis=1).min() < .01:
+            return None
+        rows = rgb.sum(axis=1, keepdims=True) / density.sum(axis=1)[:, None, None]
+        valid = density > .08
+        if not valid.any() or np.percentile(np.abs(rgb[valid] / density[valid, None]
+                                                    - np.broadcast_to(rows, rgb.shape)[valid]), 95) > 18:
+            return None
+        palette = rows
+    else:
+        palette = rgb / density[..., None]
+    return np.clip(np.rint(palette), 0, 255).astype(np.uint8)
+
+
+def _gradient_title(orig, groups, i, text):
+    """Return an isolated replacement only after matching ink and fitting Hindi."""
+    from PIL import Image
+
+    g = groups[i]
+    _, text = split_style(text or "")
+    if not text.strip() or "\x01" in text:
+        return None
+    if not g.get("bbox") or g.get("kind") != "bubble":
+        return None
+    x, y, r, b = g["box"]
+    u, v, s, t = g["bbox"]
+    if (min(r-x, b-y) < 90 or not .8*(r-x) <= s-u <= 1.08*(r-x)
+            or not .8*(b-y) <= t-v <= 1.08*(b-y)):
+        return None
+    if min(x, y, orig.shape[1]-r, orig.shape[0]-b) < 20:
+        return None
+    patch = orig[y-20:b+20, x-20:r+20]
+    gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
+    if min(gray[0].min(), gray[-1].min(), gray[:,0].min(), gray[:,-1].min()) < 135:
+        return None
+    # Work from the actual hue, including blue and red lettering.
+    chroma = np.ptp(patch, axis=2)
+    ink = (chroma > 32) & (gray < 154)
+    if not .10 < ink.mean() < .48:
+        return None
+    if (gray[~ink] < 110).mean() > .03:
+        return None
+    # Avoid treating a solid colored illustration as a row of letters.
+    stats = cv2.connectedComponentsWithStats(ink.astype(np.uint8))[2][1:]
+    if np.count_nonzero(stats[:, cv2.CC_STAT_AREA] >= max(25, ink.size // 1000)) < 3:
+        return None
+    mask = cv2.dilate(ink.astype(np.uint8), np.ones((13, 13), np.uint8))
+    if mask[:5].any() or mask[-5:].any() or mask[:, :5].any() or mask[:, -5:].any():
+        return None
+    if any(j != i and max(x-20, other["box"][0]) < min(r+20, other["box"][2])
+           and max(y-20, other["box"][1]) < min(b+20, other["box"][3])
+           for j, other in enumerate(groups)):
+        return None
+    colors = title_palette(patch, ink)
+    if colors is None:
+        return None
+    w, h = r-x, b-y
+    alpha = Image.new("L", (w, h))
+    draw = ImageDraw.Draw(alpha)
+    if not _typeset(draw, text, None, 0, 0, w, h, 255, 0, 40, sfx=True):
+        return None
+    bounds = alpha.getbbox()
+    if not bounds:
+        return None
+    l, top, right, bottom = bounds
+    stroke = max(2, min(5, h // 65))
+    if min(l, top, w-right, h-bottom) < stroke:
+        return None
+    outline = cv2.dilate(np.asarray(alpha), cv2.getStructuringElement(
+        cv2.MORPH_ELLIPSE, (2*stroke+1, 2*stroke+1)))
+    import inpaint
+    # Keep the original page and cached erase plan untouched on failure.
+    crop = patch.copy()
+    # Copy just the context needed by inpaint_region, even on a long strip.
+    pad = max(w, h) + 32
+    left, upper = max(0, x-pad), max(0, y-pad)
+    restored = orig[upper:b+pad, left:r+pad].copy()
+    full = np.zeros(restored.shape[:2], np.uint8)
+    local = np.s_[y-upper-20:b-upper+20, x-left-20:r-left+20]
+    full[local] = mask
+    inpaint.inpaint_region(restored, full, (x-left, y-upper, r-left, b-upper))
+    cleaned = restored[local]
+    crop[mask != 0] = cleaned[mask != 0]
+    panel = Image.fromarray(crop)
+    panel.paste("white", (20, 20, w+20, h+20), Image.fromarray(outline))
+    fill = Image.fromarray(colors).resize((right-l, bottom-top), Image.Resampling.BILINEAR)
+    panel.paste(fill, (l+20, top+20), alpha.crop(bounds))
+    return panel, (x-20, y-20)
+
+
 def render_ml(img, groups, texts, pre=None):
     if not any(split_style(t or "")[1].replace("\x01", "").strip() for t in texts):
         return img.copy()
@@ -910,13 +1045,25 @@ def render_ml(img, groups, texts, pre=None):
     from PIL import Image
     out = Image.fromarray(arr)
     draw = ImageDraw.Draw(out)
-    for (kind, ebox, mask, ox, oy, bg, thick), text, (angle, rows), tb in zip(plans, texts, layouts, tboxes):
+    for i, ((kind, ebox, mask, ox, oy, bg, thick), text, (angle, rows), tb) in enumerate(
+            zip(plans, texts, layouts, tboxes)):
+        if groups[i].get("bbox") and not isinstance(rows, dict):
+            try:
+                title = _gradient_title(orig, groups, i, text)
+                if title is not None:
+                    out.paste(*title)
+                    continue
+            except Exception as exc:
+                print("[render] gradient unavailable, using normal lettering:", exc)
         style, text = split_style(text or "")
         sfx = is_sfx(text)
         text = text.replace("\x01", "").strip()
         if not text:
             continue
         fg = _pick_fg(orig, ebox, bg)
+        if not sfx and not rows and fg == (255, 255, 255) and max(bg) <= 45:
+            x0, y0, x1, y1 = ebox
+            fg = _panel_color(orig[y0:y1, x0:x1], bg, fg)
         sigma = text_blur(orig, ebox)
         fgc = fg
         name = rows if isinstance(rows, dict) else None

@@ -112,6 +112,8 @@ Corrections PC ke translation cache mein rehti hain aur refresh ya restart ke ba
 
 ### Reading aur translation
 
+- **Gradient titles** — Kuch colored titles mein original letters ke rang lekar bold Hindi text par wahi gradient aur white outline lagti hai. Agar rang ya layout clear na ho toh regular rendering rehti hai. Cached page refresh karne ke liye right-click karke **Translate this page again** chunein.
+
 - **MangaFire continuous reader (extension 2.14.0)** — Chapter mein translation on karte hi numbered pages order mein queue hote hain. Site original image hata de toh bhi Hindi page ke container par rehti hai. Offscreen pages dhoondhne ke liye wahi chapter temporary background frame mein khulta hai. Isse extra data lag sakta hai aur site ki reading progress badal sakti hai. Pages chhoot jaayen toh **Translate full chapter** se retry karein. Ye feature single-page mode ke liye nahi hai.
 
 - **Idioms aur tone (development)** — “Break a leg!” aur “Yeah, right” jaise phrases ke liye online translator ko scene ka context dekhne ka hint milta hai. Double negatives aur conditional sentences ke liye bhi hints hain. Do idioms ka word-for-word translation dikhe toh us line ko dobara check kiya ja sakta hai.
