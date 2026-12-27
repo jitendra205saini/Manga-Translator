@@ -1018,7 +1018,7 @@ def _flat_title_ink(patch, effects=None):
     return ink, bg
 
 
-def _gradient_title(orig, groups, i, text):
+def _gradient_title(orig, groups, i, text, erased=None):
     """Return an isolated replacement only after matching ink and fitting Hindi."""
     from PIL import Image
 
@@ -1039,8 +1039,22 @@ def _gradient_title(orig, groups, i, text):
     gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
     effects = []
     flat = _flat_title_ink(patch, effects)
+    dark_art = False
     if flat is not None:
         ink, bg = flat
+    elif erased is not None and max(gray[0].max(), gray[-1].max(),
+                                    gray[:, 0].max(), gray[:, -1].max()) <= 95:
+        # Reuse the page cleanup only for bright, isolated lettering.
+        # A highlight outside the detected text or residual ink is unsafe.
+        ink = gray >= 155
+        if not .10 < ink.mean() < .48:
+            return None
+        red, green, blue = cv2.split(patch)
+        chroma = cv2.subtract(cv2.max(cv2.max(red, green), blue), cv2.min(cv2.min(red, green), blue))
+        if np.count_nonzero(ink & (chroma >= 45)) < .9 * np.count_nonzero(ink):
+            return None
+        cleaned = erased[y-20:b+20, x-20:r+20]
+        dark_art = True
     else:
         if min(gray[0].min(), gray[-1].min(), gray[:,0].min(), gray[:,-1].min()) < 135:
             return None
@@ -1053,7 +1067,14 @@ def _gradient_title(orig, groups, i, text):
     stats = cv2.connectedComponentsWithStats(ink.astype(np.uint8))[2][1:]
     if np.count_nonzero(stats[:, cv2.CC_STAT_AREA] >= max(25, ink.size // 1000)) < 3:
         return None
-    mask = cv2.dilate(ink.astype(np.uint8), np.ones((13, 13), np.uint8))
+    if dark_art:
+        mask = cv2.dilate(ink.astype(np.uint8), np.ones((5, 5), np.uint8))
+        if (mask[:20].any() or mask[-20:].any() or mask[:, :20].any() or mask[:, -20:].any()
+                or np.any((gray > 95) & (mask == 0))
+                or cv2.minMaxLoc(cv2.cvtColor(cleaned, cv2.COLOR_RGB2GRAY), mask=mask)[1] > 95):
+            return None
+    else:
+        mask = cv2.dilate(ink.astype(np.uint8), np.ones((13, 13), np.uint8))
     if mask[:5].any() or mask[-5:].any() or mask[:, :5].any() or mask[:, -5:].any():
         return None
     if any(j != i and max(x-20, other["box"][0]) < min(r+20, other["box"][2])
@@ -1083,7 +1104,9 @@ def _gradient_title(orig, groups, i, text):
         return None
     # Keep the original page and cached erase plan untouched on failure.
     crop = patch.copy()
-    if flat is not None:
+    if dark_art:
+        cv2.copyTo(cleaned, mask, crop)
+    elif flat is not None:
         crop[mask != 0] = bg
     else:
         import inpaint
@@ -1097,7 +1120,7 @@ def _gradient_title(orig, groups, i, text):
         inpaint.inpaint_region(restored, full, (x-left, y-upper, r-left, b-upper))
         crop[mask != 0] = restored[local][mask != 0]
     panel = Image.fromarray(crop)
-    border = "black" if flat is not None and luminance(bg) < 128 else "white"
+    border = "black" if dark_art or (flat is not None and luminance(bg) < 128) else "white"
     if effects:
         # The measured RGB already includes opacity over this same flat background.
         (dx, dy), rings = effects[0]
@@ -1165,7 +1188,7 @@ def render_ml(img, groups, texts, pre=None):
             zip(plans, texts, layouts, tboxes)):
         if groups[i].get("bbox") and not isinstance(rows, dict):
             try:
-                title = _gradient_title(orig, groups, i, text)
+                title = _gradient_title(orig, groups, i, text, arr)
                 if title is not None:
                     out.paste(*title)
                     continue

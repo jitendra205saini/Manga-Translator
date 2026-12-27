@@ -19,6 +19,33 @@ def panel(color, bg=(10, 10, 10)):
 
 
 class GradientTests(unittest.TestCase):
+    def test_dark_texture_reuses_cleanup_only_under_ink(self):
+        box = (40, 30, 220, 150)
+        title = dict(kind="bubble", box=box, bbox=box)
+        yy, xx = np.indices((180, 260))
+        src = np.stack((xx % 60, yy % 70, xx % 90), axis=-1).astype(np.uint8)
+        clean = np.full_like(src, 24)
+        for x in range(60, 200, 30):
+            src[50:130, x:x+19] = (40, 230, 255)
+        before = src.copy()
+        with patch("inpaint.inpaint_region") as run:
+            def attempt():
+                return render._gradient_title(src, [title], 0, "रुको!", clean)
+            output, pos = attempt()
+            self.assertEqual(pos, (20, 10))
+            self.assertTrue(np.all(np.asarray(output) == (40, 230, 255), axis=2).any())
+            np.testing.assert_array_equal(np.asarray(output)[:20], src[10:30, 20:240])
+            np.testing.assert_array_equal(src, before)
+            clean[60, 65] = 220
+            self.assertIsNone(attempt())
+            clean[60, 65] = 24
+            src[35, 45] = 130
+            self.assertIsNone(attempt())
+            src[35, 45] = 20
+            src[50:130, 60:200] = 255
+            self.assertIsNone(attempt())
+            run.assert_not_called()
+
     def test_saturated_background_does_not_set_ink_threshold(self):
         box = (40, 30, 220, 150)
         title = dict(kind="bubble", box=box, bbox=box)
