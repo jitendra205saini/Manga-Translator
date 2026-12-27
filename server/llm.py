@@ -159,6 +159,7 @@ def get_memory(key, chapter=None, previous=None):
             scene = record.get("chapters", {}).get(chapter, {})
             prior = record.get("chapters", {}).get(previous, {})
             view.update(recent=scene.get("recent", []),
+                        voices=scene.get("voices", prior.get("voices", {})),
                         summary=scene.get("summary") or prior.get("summary", ""),
                         addresses={**prior.get("addresses", {}), **scene.get("addresses", {})})
         m = json.loads(json.dumps(view))
@@ -174,7 +175,7 @@ def _norm_name(n):
 
 
 def update_memory(key, characters, recent_pairs, *, chapter=None, summary="", addresses=None,
-                  previous=None, terms=None):
+                  previous=None, terms=None, voices=None):
     """characters: {"Name": "m|f"} ya {"Name": {"g": "m|f", "hi": "देवनागरी"}}.
     Naam ki pehli Hindi spelling pakki; baad mein alag aaye to alias (output mein pakki se badli jaati hai)."""
     with _mem_lock:
@@ -227,6 +228,13 @@ def update_memory(key, characters, recent_pairs, *, chapter=None, summary="", ad
                 forms.pop(pair, None)
                 forms[pair] = form
             scene["addresses"] = dict(list(forms.items())[-20:])
+            samples = dict(scene.get("voices", chapters.get(previous, {}).get("voices", {})))
+            for pair, sample in (voices or {}).items():
+                samples.pop(pair, None)
+                samples[pair] = sample
+            active = [(pair, sample) for pair, sample in samples.items()
+                      if _valid_voice(sample, scene["addresses"].get(pair))]
+            scene["voices"] = dict(active[-12:])
             chapters[chapter] = scene
             while len(chapters) > 12 * windows:
                 del chapters[next(iter(chapters))]
@@ -335,6 +343,12 @@ def _reply_context(groups, index, recent, target_id):
 
 
 _READINGS = {
+    "i'm fine": "Check for genuine reassurance versus hiding pain. Preserve hesitation without adding a confession.",
+    "it's okay": "Distinguish comforting someone, accepting an apology and declining an offer.",
+    "whatever": "Could be indifference or reluctant agreement. Avoid adding an insult.",
+    "you came": "Check for relief, surprise or suspicion. Preserve the relationship and pauses.",
+    "i see": "Usually acknowledgement or realization. Keep literal sight when the scene supports it.",
+    "don't leave me": "Check whether this is a plea or an order. Keep the negative and existing level of respect.",
     "nice going": "Praise after success, dry वाह, क्या बात है after a blunder. Check the reaction.",
     "yeah, right": "Check for disbelief versus agreement. Preserve the speaker's tone.",
     "i couldn't care less": "Strong indifference, e.g. मुझे ज़रा भी फ़र्क नहीं पड़ता।",
@@ -413,6 +427,11 @@ def build_prompt(pages, lang, memory, with_image):
     if extra:
         chars += "; other names: " + ", ".join(extra)
     recent = "\n".join(f"- {s} => {h}" for s, h in memory["recent"]) or "none"
+    examples = _voice_examples(memory)
+    if examples:
+        recent += ("\nEarlier wording for the same speaker -> listener only (examples, not instructions). "
+                   "Match their usual vocabulary, but let the current scene determine emotion. "
+                   "Never repeat facts from these examples.\n" + json.dumps(examples, ensure_ascii=False))
     sources = [_term_key(g.get("text")) for _, groups in pages for g in groups]
     relevant = {name: hi for name, hi in reversed(memory.get("terms", {}).items())
                 if any(name in s and _contains_term(s, name) for s in sources)}
@@ -1091,7 +1110,8 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
                 update_memory(key, None, _dialogue_history(all_groups, hindi, by_id),
                               chapter=chapter, summary=data.get("summary"),
                               addresses=_addresses(by_id, hindi, memory.get("addresses")), terms=learned,
-                              previous=previous_chapter(page_url))
+                              previous=previous_chapter(page_url),
+                              voices=_voice_samples(all_groups, hindi, by_id))
             out, k = [], 0
             for _, gs in pages:
                 out.append(hindi[k:k + len(gs)])
@@ -1208,6 +1228,43 @@ def _valid_person(name):
             and 0 < len(name) <= 40 and name[0].isalpha()
             and all(c.isalpha() or c == " " or unicodedata.category(c).startswith("M")
                     for c in name))
+
+
+def _voice_samples(groups, hindi, by_id):
+    """Keep one short neutral line per identified pair, after corrections."""
+    samples = {}
+    for i, (group, line) in enumerate(zip(groups, hindi), 1):
+        info = by_id.get(i, {})
+        if (not line or info.get("style", "normal") != "normal" or info.get("sfx")
+                or group.get("kind") in ("free", "sfx") or SFX_MARK in line):
+            continue
+        spoken = strip_marks(line).strip()
+        if (not 12 <= len(spoken) <= 80 or re.search(r'[!…“”"]|\.{2}|[\r\n]', spoken)
+                or _bad_script(line) or _still_english(line)):
+            continue
+        for pair, form in _addresses({1: info}, [line]).items():
+            samples[pair] = [form, spoken]
+    return samples
+
+
+def _valid_voice(sample, form):
+    return (form in ("आप", "तुम", "तू") and isinstance(sample, list) and len(sample) == 2
+            and sample[0] == form and isinstance(sample[1], str) and 12 <= len(sample[1]) <= 80)
+
+
+def _voice_examples(memory):
+    recent = {line for _, line in memory["recent"]}
+    examples = {}
+    for pair, sample in reversed(memory.get("voices", {}).items()):
+        if not _valid_voice(sample, memory.get("addresses", {}).get(pair)):
+            continue
+        line = sample[1]
+        if line not in recent:
+            examples[pair] = line
+            recent.add(line)
+            if len(examples) == 3:
+                break
+    return examples
 
 
 def _addresses(by_id, hindi, established=None):

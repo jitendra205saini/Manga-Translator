@@ -11,6 +11,40 @@ import llm
 
 
 class DialogueTests(unittest.TestCase):
+    def test_voice_samples_follow_the_pair_and_current_address(self):
+        info = {"speaker": "Mira", "listener": "Raj"}
+        line = "आपके पास थोड़ा टाइम है?"
+        groups = [{"text": "Do you have a minute?", "kind": "bubble"}]
+        samples = llm._voice_samples(groups, [line], {1: info})
+        pair = "mira -> raj"
+        self.assertEqual(samples, {pair: ["आप", line]})
+        llm.update_memory("a", None, [["Source", line]], chapter="1",
+                          addresses={pair: "आप"}, voices=samples)
+        self.assertFalse(llm._voice_examples(llm.get_memory("a", "1")))
+        memory = llm.get_memory("a", "2", "1")
+        self.assertEqual(llm._voice_examples(memory), {pair: line})
+        self.assertFalse(llm._voice_examples(llm.get_memory("other", "2", "1")))
+        pages = [((100, 100), [dict(text="I'm fine...", box=(1, 2, 50, 40))])]
+        prompt = llm.build_prompt(pages, "en", memory, False)
+        self.assertIn("hiding pain", prompt)
+        self.assertIn('"mira -> raj": "' + line + '"', prompt)
+        llm.update_memory("a", None, [], chapter="2", previous="1",
+                          addresses={pair: "तुम"})
+        self.assertFalse(llm._voice_examples(llm.get_memory("a", "3", "2")))
+
+    def test_voice_excludes_emotional_lines_and_caps_context(self):
+        pair = {"speaker": "Mira", "listener": "Raj"}
+        for style in ("shout", "whisper", "thought", "scary", "narration", "elegant"):
+            self.assertFalse(llm._voice_samples([{}], ["तुम कहाँ जा रहे हो?"], {1: dict(pair, style=style)}))
+        for line in ("तुम कहाँ जा रहे हो!", "तुम कहाँ जा रहे हो...", "आप और तुम दोनों"):
+            self.assertFalse(llm._voice_samples([{}], [line], {1: pair}))
+        forms = {f"friend{i} -> raj": "तुम" for i in range(15)}
+        samples = {key: ["तुम", f"तुम {i} दिन बाद आओगे?"] for i, key in enumerate(forms)}
+        llm.update_memory("a", None, [], chapter="1", addresses=forms, voices=samples)
+        memory = llm.get_memory("a", "2", "1")
+        self.assertEqual(len(memory["voices"]), 12)
+        self.assertEqual(len(llm._voice_examples(memory)), 3)
+
     def test_saved_participants_link_scripts_without_guessing(self):
         llm.update_memory("a", {"Mira": {"g": "f", "hi": "मीरा"},
                                 "Raj": {"hi": "राज"}}, [])
