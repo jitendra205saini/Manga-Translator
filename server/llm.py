@@ -187,7 +187,7 @@ def update_memory(key, characters, recent_pairs, *, chapter=None, summary="", ad
             g, hi = (v.get("g") or v.get("gender"), v.get("hi")) if isinstance(v, dict) else (v, None)
             ck = next((k for k in m["characters"] if _norm_name(k) == _norm_name(name)), name)
             if g in ("m", "f"):
-                m["characters"].setdefault(ck, g)
+                m["characters"][ck] = m["characters"].pop(ck, g)
             hi = clean_hi(hi or "").strip(" .,!?-") if hi else ""
             if not re.search(r"[ऄ-ह]", hi) or re.search(r"[A-Za-z]", hi) or len(hi) > 30:
                 continue
@@ -195,8 +195,10 @@ def update_memory(key, characters, recent_pairs, *, chapter=None, summary="", ad
             nk = next((k for k in names if _norm_name(k) == _norm_name(name)), None)
             if nk is None:
                 names[name] = hi
-            elif hi != names[nk] and alias.get(hi) != names[nk]:
-                alias[hi] = names[nk]
+            else:
+                names[nk] = names.pop(nk)
+                if hi != names[nk] and alias.get(hi) != names[nk]:
+                    alias[hi] = names[nk]
         # Imported history can span several previous rolling windows.
         windows = 4 if m.get("extended_history") else 1
         m["characters"] = dict(list(m["characters"].items())[-40 * windows:])
@@ -1051,6 +1053,11 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
             hindi = [clean_hi(line) if "\ufffd" not in line else "" for line in raw_lines]
             if not _retry and key != "unknown" and any(hindi):
                 update_memory(key, data.get("characters"), [])
+                if data.get("characters"):
+                    with _mem_lock:
+                        for field in ("characters", "names", "alias"):
+                            memory[field] = dict(_memory[key].get(field, {}))
+                by_id = _resolve_participants(by_id, memory)
             for i, (group, h) in enumerate(zip(all_groups, hindi)):
                 info = by_id.get(i + 1, {})
                 if not info.get("sfx"):
@@ -1112,6 +1119,43 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
             time.sleep(w)
             return translate_pages(pages, lang, page_url, fast, _waited=True)
     return None
+
+
+def _resolve_participants(by_id, memory):
+    """Link only unambiguous saved spellings, never guessed transliterations."""
+    names = memory.get("names", {})
+    if not names:
+        return by_id
+    owners = {}
+    for name in (*memory.get("characters", {}), *names):
+        key = _norm_name(name)
+        for spelling in (name, names.get(name)):
+            if spelling:
+                owners.setdefault(_norm_name(spelling), {})[key] = name
+    for alias, canonical in memory.get("alias", {}).items():
+        matches = owners.get(_norm_name(canonical), {})
+        owners.setdefault(_norm_name(alias), {}).update(matches)
+    # Normalize older chapter records in this prompt snapshot only.
+    forms = {}
+    for pair, form in memory.get("addresses", {}).items():
+        parts = pair.split(" -> ")
+        if len(parts) != 2:
+            continue
+        keys = [owners.get(_norm_name(p), {}) for p in parts]
+        normalized = " -> ".join(next(iter(k)) if len(k) == 1 else p
+                                 for k, p in zip(keys, parts))
+        forms.setdefault(normalized, set()).add(form)
+    memory["addresses"] = {k: next(iter(v)) for k, v in forms.items() if len(v) == 1}
+    result = {}
+    for idx, info in by_id.items():
+        turn = dict(info)
+        for role in ("speaker", "listener"):
+            if info.get(role):
+                matches = owners.get(_norm_name(info[role]), {})
+                if len(matches) == 1:
+                    turn[role] = next(iter(matches.values()))
+        result[idx] = turn
+    return result
 
 
 def _turn(info):
@@ -1250,7 +1294,9 @@ def _review_reason(group, line, info, known, addresses=None):
                 return f"Keep the established {target} form and matching verb for this listener. Preserve emotion."
     gender = known.get(_norm_name(info.get("speaker"))) or info.get("gender")
     if gender in ("f", "m"):
-        wrong = "रहा|गया|था|करूँगा|करूंगा" if gender == "f" else "रही|गई|थी|करूँगी|करूंगी"
+        wrong = ("रहा|गया|था|करूँगा|करूंगा|सकता|चाहता|जानता|आऊँगा|जाऊँगा|लौटूँगा"
+                 if gender == "f" else
+                 "रही|गई|थी|करूँगी|करूंगी|सकती|चाहती|जानती|आऊँगी|जाऊँगी|लौटूँगी")
         if re.fullmatch(rf"मैं (?:[\u0900-\u097f]+ ){{0,6}}(?:{wrong})(?: हूँ| हूं)?", text):
             who = "female" if gender == "f" else "male"
             return f"Use first-person verb agreement for the {who} speaker. Preserve meaning."

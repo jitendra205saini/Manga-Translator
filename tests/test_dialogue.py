@@ -11,6 +11,40 @@ import llm
 
 
 class DialogueTests(unittest.TestCase):
+    def test_saved_participants_link_scripts_without_guessing(self):
+        llm.update_memory("a", {"Mira": {"g": "f", "hi": "मीरा"},
+                                "Raj": {"hi": "राज"}}, [])
+        llm.update_memory("a", {"Mira-san": {"hi": "मिरा"}}, [])
+        memory = llm.get_memory("a")
+        memory["addresses"] = {"मीरा -> राज": "आप"}
+        line = {1: {"speaker": "मिरा", "listener": "राज"}}
+        info = llm._resolve_participants(line, memory)[1]
+        self.assertEqual(info, {"speaker": "Mira", "listener": "Raj"})
+        self.assertEqual(memory["addresses"], {"mira -> raj": "आप"})
+        self.assertIn("female", llm._review_reason({"text": "I can go"}, "मैं जा सकता हूँ।",
+                                                 info, {"mira": "f"}))
+        self.assertFalse(llm._review_reason({"text": "I can go"}, "मैं जा सकती हूँ।",
+                                            info, {"mira": "f"}))
+        memory["names"]["Meera"] = "मीरा"
+        self.assertEqual(llm._resolve_participants(line, memory)[1]["speaker"], "मिरा")
+        self.assertEqual(llm._resolve_participants(line, llm.get_memory("b")), line)
+
+    def test_active_characters_survive_memory_rotation(self):
+        llm.update_memory("a", {f"hero{i}": {"g": "f", "hi": f"नाम{i}"} for i in range(40)}, [])
+        llm.update_memory("a", {"hero0": {"g": "m", "hi": "नाम0"},
+                                "new": {"g": "m", "hi": "नया"}}, [])
+        memory = llm.get_memory("a")
+        self.assertEqual(memory["characters"]["hero0"], "f")
+        self.assertIn("hero0", memory["names"])
+        self.assertNotIn("hero1", memory["characters"])
+
+    def test_spoken_phrases_keep_punctuation_and_style(self):
+        line = "मेरे पास पर्याप्त समय नहीं है...!"
+        self.assertEqual(llm.fix_names(line, "a"), "मेरे पास इतना टाइम नहीं है...!")
+        self.assertEqual(llm.fix_names(line, "a", "narration"), line)
+        self.assertEqual(llm.fix_names("मुझे यहाँ से निकलने हेतु कोई उपाय करना होगा।", "a"),
+                         "मुझे यहाँ से निकलने का कोई रास्ता ढूँढना होगा।")
+
     def test_imported_history_survives_next_save_with_bounded_prompt(self):
         llm._memory["a"] = dict(extended_history=True, recent=[],
                                 chapters={str(i): {} for i in range(20)},
@@ -322,11 +356,11 @@ class DialogueTests(unittest.TestCase):
         import json
         cfg = {"providers": ["groq"], "groq": {"api_key": "offline"}}
         url = "https://example.org/manga/86/chapter-1"
-        llm.update_memory(llm.series_key(url), {"Mira": {"g": "f"}}, [])
+        llm.update_memory(llm.series_key(url), {"Mira": {"g": "f", "hi": "मीरा"}}, [])
         groups = [{"text": t, "box": (1, 2, 40, 50)} for t in
                   ("Don't go!", "I am coming", "Call me", "Sorry", "Stop", "Boom")]
         initial = [{"hi": "जाओ!", "style": "shout"},
-                   {"hi": "मैं आ रहा हूँ।", "speaker": "Mira-san", "gender": "m"},
+                   {"hi": "मैं आ रहा हूँ।", "speaker": "मीरा", "gender": "m"},
                    {"hi": "मुझे कॉल करो।"}, {"hi": "मैं क्षमाप्रार्थी हूँ।"},
                    {"hi": "रु�को!"}, {"hi": "धम", "sfx": True}]
         prompts = []
