@@ -1504,7 +1504,26 @@ def render_ml(img, groups, texts, pre=None, review=None):
             finally:
                 _style.reset(token)
             continue
-        layer = Image.new("RGBA", out.size, (0, 0, 0, 0)) if (sigma or angle) else None
+        layer = None
+        if sigma or angle:
+            # Bound intermediate buffers by the lettering, even on tall strips.
+            if kind == "mask":
+                mh, mw = mask.shape
+                target = (ox, oy, ox + mw, oy + mh)
+            else:
+                target = ebox
+            tx, ty, right, bottom = target
+            pad = int(4 * sigma + 4)
+            if angle:
+                pad += max(right-tx, bottom-ty) // 2
+            lx, ly = max(0, tx-pad), max(0, ty-pad)
+            layer = Image.new("RGBA", (min(out.width, right+pad)-lx,
+                                       min(out.height, bottom+pad)-ly))
+            def local(box):
+                return box[0]-lx, box[1]-ly, box[2]-lx, box[3]-ly
+            ox, oy = ox-lx, oy-ly
+            tb = local(tb)
+        box = local(ebox) if layer is not None else ebox
         d = ImageDraw.Draw(layer) if layer is not None else draw
         if review is not None:
             d._review_rows = review.setdefault(i, []) if not angle and not sfx else None
@@ -1522,13 +1541,13 @@ def render_ml(img, groups, texts, pre=None, review=None):
                 placed = draw_in_mask(d, text, m, ox, oy, fgc, bg, thick, None if angle else tb)
             else:
                 if sfx:
-                    placed = draw_sfx(d, text, ebox, fg)
+                    placed = draw_sfx(d, text, box, fg)
                 else:
                     sbg = (255, 255, 255) if luminance(fg) < 128 else (0, 0, 0)
-                    b = ebox
+                    b = box
                     if angle:
-                        b = _derotate_box(ebox, angle)
-                        center = ((ebox[0] + ebox[2]) / 2, (ebox[1] + ebox[3]) / 2)
+                        b = local(_derotate_box(ebox, angle))
+                        center = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
                     if name:  # naam ke neeche wala hissa
                         bx0, by0, bx1, by1 = b
                         b = (bx0, int(by0 + (by1 - by0) * min(0.6, name["frac"])), bx1, by1)
@@ -1542,24 +1561,20 @@ def render_ml(img, groups, texts, pre=None, review=None):
             continue
         if layer is not None:
             from PIL import ImageFilter
+            if review is not None and d._review_rows:
+                review[i] = [(x+lx, y+ly, r+lx, b+ly) for x,y,r,b in d._review_rows]
             if center is not None:
                 # seedha likha, ab original jitna (clockwise) ghumao
                 layer = layer.rotate(-angle, resample=Image.BICUBIC, center=center)
             if sigma:
                 layer = layer.filter(ImageFilter.GaussianBlur(sigma))
             # Rotation and blur can spread ink past the protected boundary.
-            alpha = np.asarray(layer.getchannel("A"))
-            clipped = np.zeros_like(alpha)
+            layer = layer.crop(local(target))
             if kind == "mask":
-                mh, mw = mask.shape
-                region = alpha[oy:oy+mh, ox:ox+mw]
-                clipped[oy:oy+mh, ox:ox+mw] = region * (mask != 0)
-            else:
-                x0, y0, x1, y1 = ebox
-                clipped[y0:y1, x0:x1] = alpha[y0:y1, x0:x1]
-            layer.putalpha(Image.fromarray(clipped))
-            out.paste(Image.alpha_composite(out.convert("RGBA"), layer).convert("RGB"))
-            draw = ImageDraw.Draw(out)
+                alpha = np.asarray(layer.getchannel("A"))
+                layer.putalpha(Image.fromarray(alpha * (mask != 0)))
+            base = out.crop(target).convert("RGBA")
+            out.paste(Image.alpha_composite(base, layer).convert("RGB"), (tx, ty))
     return out
 
 

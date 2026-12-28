@@ -13,6 +13,36 @@ from PIL import Image, ImageDraw
 
 
 class Rendering(unittest.TestCase):
+    def test_blurred_dialogue_uses_local_layer_and_page_coordinates(self):
+        im = Image.new("RGB", (500, 3000), "white")
+        box = (120, 2500, 380, 2660)
+        arr = np.asarray(im)
+        pre = arr, arr, [("box", box, None, 0, 0, (255,)*3, 32)]
+        rows = {}
+        with patch.object(r, "text_blur", return_value=1.5), \
+                patch.object(r, "text_layout", return_value=(0, None)), \
+                patch.object(Image, "alpha_composite", wraps=Image.alpha_composite) as blend:
+            result = r.render_ml(im, [dict(kind="bubble", box=box)], ["क्या हुआ?"], pre, review=rows)
+        self.assertEqual(blend.call_args.args[0].size, (260, 160))
+        self.assertTrue(rows[0])
+        self.assertGreaterEqual(rows[0][0][1], 2500)
+        self.assertTrue(np.any(np.asarray(result.crop(box)) != 255))
+        self.assertTrue(np.all(np.asarray(result)[:2500] == 255))
+
+    def test_lama_inputs_are_contiguous_without_changing_values(self):
+        import inpaint
+        src = np.arange(19*21*3, dtype=np.uint8).reshape(19, 21, 3)
+        mask = np.zeros((19, 21), np.uint8)
+        mask[2:5] = 1
+        def model(feed):
+            for tensor in feed.values():
+                self.assertTrue(tensor.flags.c_contiguous)
+            expected = np.pad(src, ((0, 5), (0, 3), (0, 0)), mode="reflect")
+            np.testing.assert_array_equal(feed["image"][0], expected.transpose(2, 0, 1).astype(np.float32)/255.)
+            return [feed["image"].copy()]
+        with patch.object(inpaint, "_run", model):
+            np.testing.assert_array_equal(inpaint._run_manga(src, mask), src)
+
     def test_divider_and_deep_notch_do_not_hide_hindi(self):
         for end in (165, 240):
             mask = r._ellipse_mask(240, 170)

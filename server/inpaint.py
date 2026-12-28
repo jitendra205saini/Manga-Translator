@@ -120,10 +120,18 @@ def _run_manga(crop, m):
         img, mk = crop, m
     ih, iw = mk.shape
     ph, pw = (8 - ih % 8) % 8, (8 - iw % 8) % 8
-    x = np.pad(img, ((0, ph), (0, pw), (0, 0)), mode="reflect").astype(np.float32) / 255.0
-    mm = (np.pad(mk, ((0, ph), (0, pw)), mode="reflect") > 0).astype(np.float32)
-    out = _run({"image": x.transpose(2, 0, 1)[None], "mask": mm[None, None]})[0][0]
-    out = np.clip(out.transpose(1, 2, 0) * 255, 0, 255).astype(np.uint8)[:ih, :iw]
+    if ph or pw:
+        img = np.pad(img, ((0, ph), (0, pw), (0, 0)), mode="reflect")
+        mk = np.pad(mk, ((0, ph), (0, pw)), mode="reflect")
+    # Build contiguous ONNX inputs directly to avoid a second float image copy.
+    x = np.ascontiguousarray(img.transpose(2, 0, 1), dtype=np.float32)
+    x /= 255.0
+    mm = np.ascontiguousarray(mk > 0, dtype=np.float32)
+    out = _run({"image": x[None], "mask": mm[None, None]})[0][0]
+    out = out[:, :ih, :iw].transpose(1, 2, 0)
+    out *= 255
+    np.clip(out, 0, 255, out=out)
+    out = out.astype(np.uint8)
     if s < 1:
         out = cv2.resize(out, (w, h), interpolation=cv2.INTER_CUBIC)
     return out
