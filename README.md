@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.15.0-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.15.1-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -41,6 +41,8 @@ These matching crops show two cries of pain and an action label outside a bubble
 **Watermark check in the source.** On the [saved webtoon strip](docs/webtoon-en.jpg), the old output put “धड़ाम!” over a site logo below the ship. The new filter excluded that logo before translation and kept all eight detected speech groups. The [saved output](docs/webtoon-hi.jpg) shows the original failure. See [how the check works](docs/ARCHITECTURE.md#sound-effects-and-site-credits).
 
 ### 2. One bubble cut across two images
+
+**v2.15.1** — A page that times out after 75 seconds releases ready pages while it retries separately. Reconnecting wakes scheduled retries. An unreachable local server stops unnecessary image downloads during cache checks.
 
 **v2.15.0** — The reader checks the local cache for the next two queued pages. Recently translated images can reappear immediately when a reader rebuilds a page or Firefox restores the tab from history.
 

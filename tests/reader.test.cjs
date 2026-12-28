@@ -435,6 +435,40 @@ test("chapter longer than the worker pool drains and cached blanks need no work"
   assert.equal(r.empty.size, 1);
 });
 
+test("a timed out first page releases later results before retry", async () => {
+  const r = reader(msg => msg.url.endsWith("/1") ? new Promise(() => {}) : {image:"ok"});
+  r.enqueue(r.image(1));
+  await tick();
+  const timeout = r.timers.get(75000);
+  r.enqueue(r.image(2));
+  await tick();
+  assert.deepEqual(r.shown, []);
+  timeout();
+  await tick();
+  assert.deepEqual(r.shown, [2]);
+  assert.ok(r.timers.has(3000));
+});
+
+test("offline probes skip downloads and online cancels the old retry", async () => {
+  let offline = true, calls = 0;
+  const r = reader(() => { calls++; return {image:"ok"}; },
+    () => offline ? {retry:true,error:"offline"} : {cached:false});
+  const img = r.image(1);
+  r.enqueue(img);
+  await tick();
+  r.timers.get(3000)();
+  await tick();
+  assert.equal(calls, 0);
+  const stale = r.timers.get(10000);
+  offline = false;
+  r.ctx.online();
+  stale();
+  await tick();
+  assert.equal(calls, 1);
+  assert.deepEqual(r.shown, [1]);
+  assert.equal(r.badges.size, 0);
+});
+
 test("timeout releases a spinner and an old reply cannot replace the retry", async () => {
   let complete;
   const r = reader(() => complete ? {image:"retry"} : new Promise(resolve => { complete = resolve; }));

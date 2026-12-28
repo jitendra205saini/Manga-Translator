@@ -592,7 +592,7 @@
     let timer, probe, checking = false;
     const rescue = new Promise((resolve, reject) => {
       timer = msg.probe ? setTimeout(() => resolve(null), 5500)
-        : setTimeout(() => reject(new Error("Page timed out")), 75000);
+        : setTimeout(() => reject(Object.assign(new Error("Page timed out"), {timedOut:true})), 75000);
       if (msg.url && !msg.fresh && !msg.probe) probe = setInterval(async () => {
         if (checking || id !== generation || !img.isConnected) return;
         checking = true;
@@ -613,23 +613,40 @@
   // fail hua page khud dobara bhejo (scroll ka intezaar nahi): 3s, 10s, 25s, 45s, phir har minute
   let tries = new WeakMap();
   const gaveUp = new Set();
+  const pendingRetries = new Map();
+  function resumeRetry(img) {
+    const job = pendingRetries.get(img);
+    if (!job) return;
+    pendingRetries.delete(img);
+    clearTimeout(job.timer);
+    gaveUp.delete(img);
+    if (!on || job.id !== generation || img.dataset.mtDone) return;
+    seen.delete(img);
+    badge(img, null);
+    if (job.url !== sourceOf(img)) tries.delete(img);
+    enqueue(img);
+  }
+  addEventListener("online", () => {
+    if (!on || limitUntil > Date.now()) return;
+    for (const img of pendingRetries.keys()) resumeRetry(img);
+  });
   // tab par wapas aaye: jo pages chhoot gaye the (screenshot ki zaroorat thi) unhe phir se
   document.addEventListener("visibilitychange", () => {
     if (document.hidden || !on) return;
-    for (const img of gaveUp) { tries.delete(img); seen.delete(img); enqueue(img); }
-    gaveUp.clear();
+    for (const img of gaveUp) resumeRetry(img);
   });
-  function retryLater(img) {
+  function retryLater(img, delay) {
+    if (!img.isConnected) { seen.delete(img); badge(img, null); return; }
     const n = (tries.get(img) || 0) + 1;
     tries.set(img, n);
     const id = generation;
     if (n > 3) { gaveUp.add(img); badge(img, null); }
     else badge(img, "wait");
-    setTimeout(() => {
-      if (!on || id !== generation || img.dataset.mtDone || (n > 3 && !gaveUp.delete(img))) return;
-      seen.delete(img);
-      enqueue(img);
-    }, [10000, 25000, 45000][n - 1] || 60000);
+    const job = {id, url:sourceOf(img)};
+    pendingRetries.set(img, job);
+    job.timer = setTimeout(() => {
+      if (pendingRetries.get(img) === job) resumeRetry(img);
+    }, delay || [10000, 25000, 45000][n - 1] || 60000);
   }
 
   // ---------- right-click "dobara translate": cache chhod ke naya ----------
@@ -649,6 +666,7 @@
     seen.delete(img);
     tries.delete(img);
     gaveUp.delete(img);
+    pendingRetries.delete(img);
     empty.delete(img);
     fresh.add(img);
     const go = () => enqueue(img);
@@ -751,6 +769,7 @@
           ? await warm.result
           : await requestPage({ type: "translate", url: src, probe: true }, img, id);
         if (id !== generation) return;
+        if (cached?.retry && cached.error) throw new Error(cached.error);
         if (!cached?.image && !cached?.no_text) cached = null;
       }
       const neighbours = !lazy && !saved && (!cached || cached.no_text || cached.spill || cached.missing_edges);
@@ -842,6 +861,11 @@
     } catch (e) {
       if (id !== generation) return;
       console.warn("[manga-tr]", e);
+      if (retry && e?.timedOut) {
+        // Release the ordered queue before another potentially long request.
+        retryLater(img, 3000);
+        return;
+      }
       if (retry && img.isConnected) {
         // Keep the page's place for the first retry, without blocking forever.
         badge(img, "wait");
@@ -883,7 +907,7 @@
     deferredPages.clear();
     // lazy URL download se mana (403) hua tha, ab image page par load ho gayi: is baar seedha usi se
     for (const img of empty.keys()) if (!img.isConnected) { empty.delete(img); seen.delete(img); }
-    for (const img of gaveUp) if (!img.isConnected) { gaveUp.delete(img); seen.delete(img); }
+    for (const img of pendingRetries.keys()) if (!img.isConnected) resumeRetry(img);
     for (const img of badges.keys()) if (!img.isConnected) badge(img, null);
     document.querySelectorAll("img").forEach(enqueue);
     checkEdges();
@@ -894,7 +918,7 @@
     reconcile(img);
     io.observe(img);
     if (!img.complete) img.addEventListener("load", () => {
-      if (gaveUp.delete(img)) { tries.delete(img); seen.delete(img); }
+      if (gaveUp.has(img)) { resumeRetry(img); return; }
       enqueue(img);
     }, { once: true });
   }
@@ -949,6 +973,8 @@
     tries = new WeakMap();
     empty.clear();
     gaveUp.clear();
+    for (const job of pendingRetries.values()) clearTimeout(job.timer);
+    pendingRetries.clear();
     limitUntil = 0;
     queue.length = 0;
     warming.clear();

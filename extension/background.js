@@ -175,6 +175,7 @@ async function handleTranslate(msg, tab) {
   // agla chapter pehle se translate ho chuka: download/upload ke bina seedha
   if (msg.url && !msg.fresh && !msg.checked) {
     const r = await postServer({ ...base, cacheOnly: true });
+    if (r?.retry && r.error) return r;
     if (r && (r.image || r.no_text)) return r;
   }
 
