@@ -237,6 +237,23 @@ class SeamTests(unittest.TestCase):
 
 
 class CacheTests(unittest.IsolatedAsyncioTestCase):
+    async def test_aliases_share_one_disk_read_and_one_image_budget(self):
+        page = {"image": "123456", "spill": [{"patch": "abc"}], "_editor": {"lines": []}}
+        self.assertTrue(tr._disk_put("p_common", page))
+        for key in ("ua", "ub"):
+            self.assertTrue(tr._disk_put(key, {"page_key": "p_common"}))
+        with patch.object(tr, "MAX_CACHE_BYTES", 10), patch.object(tr, "_disk_get", wraps=tr._disk_get) as read:
+            pages = await asyncio.gather(*(tr._cached(key) for key in ["ua", "ub"]*8))
+            self.assertEqual(read.call_count, 3)
+            self.assertTrue(all(p is pages[0] for p in pages))
+            self.assertNotIn("_editor", pages[0])
+            self.assertEqual(len(tr._cache), 3)
+            tr._remember_page("p_other", {"image": "12"})
+            self.assertEqual(list(tr._cache), ["p_other"])
+            tr._remember_page("p_large", {"image": "x"*11})
+            self.assertEqual(list(tr._cache), ["p_other"])
+            self.assertEqual(tr._disk_get("p_common", editing=True), page)
+
     async def test_simultaneous_redos_share_only_the_current_request(self):
         raw = png(3)
         started, release = asyncio.Event(), asyncio.Event()

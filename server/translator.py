@@ -34,7 +34,29 @@ _series_lang = {}  # series -> pehchani hui language (Auto mode tez)
 _series_vote = {}  # series -> [pichhle pages ki language]: 2 page ek jaise hon tab hi yaad rakho
 _ocr_lock = asyncio.Lock()   # OCR/render ek time par ek; AI calls ek saath chal sakti hain
 _nllb_lock = asyncio.Lock()  # GPU
-MAX_CACHE = 20  # RAM mein (har page ~2-5 MB); baaki disk cache se
+MAX_CACHE = 64
+MAX_CACHE_BYTES = 64 * 1024 * 1024
+_reads = {}
+
+
+def _remember_page(key, page):
+    """Budget encoded images and seam patches once per shared page."""
+    _cache[key] = page
+    _cache.move_to_end(key)
+    while len(_cache) > MAX_CACHE:
+        _cache.popitem(last=False)
+    used = 0
+    seen = set()
+    for k, item in reversed(list(_cache.items())):
+        if id(item) in seen:
+            continue
+        size = len(item.get("image") or "") + sum(
+            len(s.get("patch") or "") for s in item.get("spill") or ())
+        if used + size > MAX_CACHE_BYTES:
+            del _cache[k]
+        else:
+            used += size
+            seen.add(id(item))
 
 
 def _count(pattern, lines):
@@ -549,18 +571,36 @@ def _url_key(url, lang_choice):
     return "u" + hashlib.md5(url.encode("utf-8", "ignore")).hexdigest() + "_" + lang_choice + "_" + CACHE_VERSION
 
 
+async def _read_page(key):
+    # Resolve URL pointers through the same memory cache as pixel requests.
+    if key.startswith("u"):
+        disk = await asyncio.to_thread(_disk_get, key, follow=False, editing=True)
+        if disk and "page_key" in disk:
+            target = disk["page_key"]
+            if not isinstance(target, str) or target.startswith("u"):
+                return None
+            disk = await _cached(target)
+        elif disk:
+            disk.pop("_editor", None)
+    else:
+        disk = await asyncio.to_thread(_disk_get, key)
+    if key in _cache:
+        return _cache[key]
+    if disk:
+        _remember_page(key, disk)
+    return disk
+
+
 async def _cached(key):
     if key in _cache:
         _cache.move_to_end(key)
         return _cache[key]
-    disk = await asyncio.to_thread(_disk_get, key)
-    if key in _cache:
-        return _cache[key]
-    if disk:
-        _cache[key] = disk
-        if len(_cache) > MAX_CACHE:
-            _cache.popitem(last=False)
-    return disk
+    task = _reads.get(key)
+    if task is None:
+        task = asyncio.create_task(_read_page(key))
+        _reads[key] = task
+        task.add_done_callback(lambda done: _reads.pop(key, None))
+    return await asyncio.shield(task)
 
 
 async def url_cached(url, lang_choice="Auto"):
@@ -596,9 +636,7 @@ def _cacheable(result):
 
 async def _save_url(ukey, key, result):
     if ukey and (result.get("image") or result.get("no_text")) and _cacheable(result):
-        _cache[ukey] = result
-        if len(_cache) > MAX_CACHE:
-            _cache.popitem(last=False)
+        _remember_page(ukey, result)
         # A locked page file must not leave a pointer to missing or stale data.
         if result.get("save_failed"):
             fallback = {k: v for k, v in result.items() if k != "save_failed"}
@@ -705,9 +743,7 @@ async def _store_page(key, result):
         if not await asyncio.to_thread(_disk_put, key, result):
             result["save_failed"] = True
     result.pop("_editor", None)
-    _cache[key] = result
-    if len(_cache) > MAX_CACHE:
-        _cache.popitem(last=False)
+    _remember_page(key, result)
 
 
 def _restore_editor_image(page):
@@ -780,7 +816,7 @@ async def edit_page(url, lang, revision, changes):
         if result.get("edited"):
             for key, value in list(_cache.items()):
                 if value.get("revision") == revision:
-                    _cache[key] = result
+                    _remember_page(key, result)
         return result
 
 
