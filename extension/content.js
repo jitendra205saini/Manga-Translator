@@ -150,6 +150,14 @@
     }, 150);
   }
   addEventListener("scroll", readingScroll, {passive:true});
+  addEventListener("pageshow", event => {
+    if (!on || !event.persisted) return;
+    warming.clear();
+    lastY = scrollY;
+    speed = 0;
+    scan();
+    schedulePump();
+  });
   let on = false;
   let seen = new WeakSet();   // har image sirf ek baar
   const originals = new Map(); // OFF par wapas lagane ke liye
@@ -442,6 +450,13 @@
       seen.delete(img);
     }
     if (!isCandidate(img)) { deferredPages.delete(img); return; }
+    // A remounted page already displayed in this session needs no worker.
+    if (!fresh.has(img) && recent.has(sourceOf(img))) {
+      deferredPages.delete(img);
+      seen.add(img);
+      processImage(img, Promise.resolve(), generation, false).catch(e => console.warn("[manga-tr]", e));
+      return;
+    }
     const velocity = Date.now() - lastScroll < 1200 ? speed : 0;
     if (wholeChapter !== chapterURL() && !fresh.has(img) && !spills.has(img) &&
         !tries.has(img) && img.getBoundingClientRect().top > innerHeight + lookAhead(innerHeight, velocity)) {
@@ -451,6 +466,7 @@
     deferredPages.delete(img);
     seen.add(img);
     queue.push(img);
+    sortNeeded = true;
     badge(img, "wait");
     schedulePump();
   }
@@ -515,6 +531,22 @@
   let generation = 0, active = 0, scheduled = false;
   let tail = Promise.resolve();
   const WORKERS = 8;
+  let sortNeeded = true;
+  const warming = new Map();
+  function warmQueue() {
+    for (const img of warming.keys()) {
+      if (!img.isConnected || !queue.includes(img)) warming.delete(img);
+    }
+    for (const img of queue.slice(0, 2)) {
+      if (warming.size >= 2) break;
+      if (!img.isConnected || warming.has(img) || fresh.has(img)) continue;
+      const url = sourceOf(img);
+      if (!/^https?:/.test(url) || recent.has(url)) continue;
+      // Probe only the local cache. Neighbours and translations stay in order.
+      const result = requestPage({type:"translate", url, probe:true}, img, generation).catch(() => null);
+      warming.set(img, {url, result, started:Date.now()});
+    }
+  }
   const empty = new Map();
   const sourceOf = img => (loaded(img) ? null : lazySrc(img)) || img.currentSrc || img.src;
 
@@ -526,15 +558,20 @@
 
   function pump() {
     if (!on || !queue.length || active >= WORKERS) return;
-    const top = new Map(queue.map(img => [img, img.getBoundingClientRect().top]));
-    queue.sort((a, b) => top.get(a) - top.get(b));
+    if (sortNeeded) {
+      const top = new Map(queue.map(img => [img, img.getBoundingClientRect().top]));
+      queue.sort((a, b) => top.get(a) - top.get(b));
+      sortNeeded = false;
+    }
     while (active < WORKERS && queue.length) {
       const img = queue.shift();
+      const warm = warming.get(img);
+      warming.delete(img);
       if (!img.isConnected) { seen.delete(img); badge(img, null); continue; }
       const id = generation;
       const before = tail;
       active++;
-      tail = processImage(img, before, id, !tries.has(img)).catch(e => {
+      tail = processImage(img, before, id, !tries.has(img), warm).catch(e => {
         console.warn("[manga-tr]", e);
       }).finally(() => {
         if (id !== generation) return;
@@ -543,6 +580,7 @@
         maybePrefetch();
       });
     }
+    warmQueue();
   }
 
   function needsEdges(hit, prev, next) {
@@ -699,7 +737,7 @@
     return full ? { x: r.left, y: r.top, w: r.width, h: r.height, vw: innerWidth } : null;
   }
 
-  async function processImage(img, before, id, retry = true) {
+  async function processImage(img, before, id, retry = true, warm = null) {
     const lazy = loaded(img) ? null : lazySrc(img);
     const src = lazy || img.currentSrc || img.src;
     badge(img, "work");
@@ -709,7 +747,9 @@
       // Probe before copying a large canvas or asking for neighbouring strips.
       let cached;
       if (!saved && !fresh.has(img) && /^https?:/.test(src)) {
-        cached = await requestPage({ type: "translate", url: src, probe: true }, img, id);
+        cached = warm?.url === src && Date.now() - warm.started < 15000
+          ? await warm.result
+          : await requestPage({ type: "translate", url: src, probe: true }, img, id);
         if (id !== generation) return;
         if (!cached?.image && !cached?.no_text) cached = null;
       }
@@ -740,6 +780,10 @@
         throw new Error("No usable translation response");
       }
       if (res?.error && !res.retry_after) throw new Error(res.error);
+      if (!img.isConnected && res?.image && !res.spill?.length && !res.missing_edges?.length &&
+          !recent.has(src)) {
+        remember(src, "data:image/png;base64," + res.image, res.revision);
+      }
       if (res?.no_text && img.isConnected && src === sourceOf(img)) {
         trackPage(src);
         empty.set(img, src);
@@ -833,6 +877,7 @@
   // har 3s: poore chapter ki bachi hui images (kram queue khud sambhalti hai: upar se neeche)
   let scanTimer = null;
   function scan() {
+    sortNeeded = true;
     if (wholeChapter && wholeChapter !== chapterURL()) wholeChapter = "";
     scanFire();
     deferredPages.clear();
@@ -906,6 +951,7 @@
     gaveUp.clear();
     limitUntil = 0;
     queue.length = 0;
+    warming.clear();
     badges.forEach((el) => el.remove());
     badges.clear();
     restoreAll();

@@ -14,7 +14,7 @@ function reader(send, probe = () => ({cached:false})) {
   const timers = new Map(), badges = new Map(), shown = [];
   const timer = (fn, ms) => { timers.set(ms, fn); return ms; };
   const ctx = { URL, location: {href: "https://example.org/chapter"}, innerHeight:800, scrollY:0,
-    innerWidth: 900, window: {}, document: { images: [], querySelectorAll() { return this.images; }, addEventListener() {} }, addEventListener() {},
+    innerWidth: 900, window: {}, document: { images: [], querySelectorAll() { return this.images; }, addEventListener() {} }, addEventListener(name, fn) { ctx[name] = fn; },
     console: { warn() {}, log() {} }, queueMicrotask, setTimeout: timer, setInterval: timer,
     clearTimeout: id => timers.delete(id), clearInterval: id => timers.delete(id),
     chrome: { runtime: { onMessage: { addListener(fn) { ctx.message = fn; } },
@@ -380,6 +380,46 @@ test("next chapter waits until the last translated page is near the viewport", a
   r.ctx.scrollY = 1000;
   r.scan();
   assert.equal(r.ctx.window.next, true);
+});
+
+test("back navigation restores a remounted page while all eight workers wait", async () => {
+  const releases = [];
+  const r = reader(msg => msg.url.endsWith("/1") ? {image:"first"} :
+    new Promise(resolve => releases.push(resolve)));
+  const old = r.image(1);
+  r.enqueue(old);
+  await tick();
+  old.isConnected = false;
+  r.doc.images = Array.from({length:8}, (_, i) => r.image(i+2));
+  r.ctx.message({type:"wholeChapter"}, null, () => {});
+  await tick();
+  assert.equal(releases.length, 8);
+  const replacement = r.image(1);
+  r.doc.images.unshift(replacement);
+  r.ctx.pageshow({persisted:true});
+  await tick();
+  assert.equal(replacement.src, "data:image/png;base64,first");
+  releases.forEach(resolve => resolve({image:"done"}));
+  await tick();
+});
+
+test("124 pages probe only two ahead and reuse probes in reading order", async () => {
+  let release, probes = 0, reads = 0;
+  const r = reader(msg => msg.url.endsWith("/1") ? new Promise(resolve => release = resolve)
+    : {image:"done"}, () => { probes++; return {cached:false}; });
+  r.doc.images = Array.from({length:124}, (_,i) => r.image(124-i));
+  for (const img of r.doc.images) {
+    const rect = img.getBoundingClientRect;
+    img.getBoundingClientRect = () => { reads++; return rect(); };
+  }
+  r.ctx.message({type:"wholeChapter"}, null, () => {});
+  await tick();
+  assert.equal(probes, 10);
+  release({image:"first"});
+  await tick();
+  assert.equal(probes, 124);
+  assert.deepEqual(r.shown, Array.from({length:124}, (_,i) => i+1));
+  assert.ok(reads < 124*5, String(reads));
 });
 
 test("chapter longer than the worker pool drains and cached blanks need no work", async () => {
