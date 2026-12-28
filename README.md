@@ -285,3 +285,9 @@ See the [research notes and test plan](READING_RESEARCH.md) for the [COLING stud
 Made by [jitendra205saini](https://github.com/jitendra205saini)
 
 </div>
+
+### Offline performance check
+
+Run the command below from the repository in PowerShell. The report summarizes up to 124 recent completed page entries from the last 16 MiB of the installed log. These entries may span chapters. Provider calls can include retries or batches. Cleanup runs alongside translation, so the timings cannot be added. Replay samples six editable cache files in filesystem order using the checkout and local models. It skips live OCR, provider requests and debug image saves. Writes go to a temporary directory. Omit --replay 6 for log statistics alone.
+
+    .\manga_env\Scripts\python.exe tools/page_performance.py "$env:LOCALAPPDATA\Programs\Manga Translator\server" --replay 6

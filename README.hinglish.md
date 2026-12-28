@@ -285,3 +285,9 @@ Upar un models aur code ka credit hai jo project mein use hue hain. Neeche resea
 Made by [jitendra205saini](https://github.com/jitendra205saini)
 
 </div>
+
+### Offline speed check
+
+Repository folder se PowerShell mein ye command chalao. Log ki last 16 MiB mein se 124 recent page entries ka summary milega. Ye alag chapters ki ho sakti hain. Cleanup aur translation saath chalte hain, isliye timings ko jodna sahi nahi hai. Replay 6 cached pages par local models aur checkout ka code test karta hai. Live OCR aur provider calls skip hote hain. Test files temporary folder mein likhi jaati hain. Sirf log summary ke liye --replay 6 hata do.
+
+    .\manga_env\Scripts\python.exe tools/page_performance.py "$env:LOCALAPPDATA\Programs\Manga Translator\server" --replay 6
