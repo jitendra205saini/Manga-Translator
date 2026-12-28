@@ -21,34 +21,50 @@ import translator
 import library
 
 
+def _warm_one(name, prepare):
+    try:
+        prepare()
+    except Exception as exc:
+        print(f"[server] {name} warm-up failed:", exc)
+
+
 @asynccontextmanager
 async def lifespan(app):
     # NLLB sirf backup hai: startup par load nahi, zaroorat padne par hoga
     # detector + LaMa pehle se load: pehla page intezaar na kare
     def warm():
         import inpaint
-        try:
-            # sirf load nahi, ek dummy run bhi: GPU/CPU ka pehla run dheema hota hai (~15s), page ka nahi
-            import numpy as np
-            from PIL import Image
+        import numpy as np
+        from PIL import Image
+
+        def detection():
             if detector.available():
                 detector.detect(Image.new("RGB", (800, 1100), "white"))
+
+        def japanese():
             if mangaocr.available():
                 mangaocr.read([Image.new("RGB", (60, 200), "white")])
+
+        def cleanup():
             if inpaint.available():
                 arr = np.full((200, 200, 3), 255, np.uint8)
                 m = np.zeros((200, 200), np.uint8)
                 m[80:120, 80:120] = 1
                 inpaint.inpaint_region(arr, m, (80, 80, 120, 120))
-            # local AI aur English PaddleOCR bhi: pehle page par inka load ~5 s lagta tha
+
+        def local():
             import indictrans
-            import paddle_ocr
             if indictrans.available():
                 indictrans.translate(["Hello, how are you?"])
+
+        def english():
+            import paddle_ocr
             if paddle_ocr.available("en"):
                 paddle_ocr.recognize(Image.new("RGB", (200, 60), "white"), "en")
-        except Exception as e:
-            print("[server] warm-up fail:", e)
+
+        # DirectML models share a lock. Keep their startup runs sequential.
+        for prepare in (detection, japanese, cleanup, local, english):
+            _warm_one(prepare.__name__, prepare)
     await asyncio.to_thread(warm)
     print("[server] ready on http://127.0.0.1:47391")
     yield

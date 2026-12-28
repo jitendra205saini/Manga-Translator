@@ -237,6 +237,24 @@ class SeamTests(unittest.TestCase):
 
 
 class CacheTests(unittest.IsolatedAsyncioTestCase):
+    async def test_simultaneous_redos_share_only_the_current_request(self):
+        raw = png(3)
+        started, release = asyncio.Event(), asyncio.Event()
+        async def slow(*args):
+            started.set()
+            await release.wait()
+            return self.result
+        tr._translate_page.side_effect = slow
+        jobs = [asyncio.create_task(tr.translate_page(raw, fresh=True, url=str(i)))
+                for i in range(4)]
+        await asyncio.wait_for(started.wait(), 3)
+        await asyncio.sleep(.05)
+        release.set()
+        await asyncio.gather(*jobs)
+        self.assertEqual(tr._translate_page.await_count, 1)
+        await tr.translate_page(raw, fresh=True)
+        self.assertEqual(tr._translate_page.await_count, 2)
+
     def test_dialogue_warnings_are_local_and_use_rendered_rows(self):
         import llm
         import numpy as np

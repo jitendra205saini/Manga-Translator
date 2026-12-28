@@ -1,7 +1,9 @@
 # LaMa inpainting: art ke upar likhe text ko mita kar background wapas banata hai.
 # Pehli pasand: ogkalu/lama-manga-onnx-dynamic (manga / anime par fine-tune, kisi bhi size par, Apache-2.0).
 # Purane install: Carve/LaMa-ONNX (512x512 fixed). DirectML par nahi chalta, isliye CPU.
+import hashlib
 import os
+from collections import OrderedDict
 
 import cv2
 import numpy as np
@@ -16,6 +18,9 @@ SIZE = 512       # purana model: hamesha 512x512
 MAX_SIDE = 768   # manga model: isse bada crop chhota karke (speed)
 
 _sess = None
+# Keep at most 8 MiB of replacement pixels, never the source crops.
+_repairs = OrderedDict()
+_MAX_REPAIR_BYTES = 256 * 1024
 from gpu_lock import LOCK as _lock  # sab GPU models ka ek hi lock
 
 
@@ -74,6 +79,24 @@ def inpaint_region(arr, mask, box):
         return
     h, w = m.shape
     if MANGA:
+        # A repeated render (e.g. editing Hindi) has the same artwork and mask.
+        # Include the full context so even a changed neighbour invalidates it.
+        sel = m.astype(bool)
+        if np.count_nonzero(sel) * 3 <= _MAX_REPAIR_BYTES:
+            digest = hashlib.sha256(np.ascontiguousarray(crop))
+            digest.update(np.ascontiguousarray(m))
+            key = (h, w, MAX_SIDE, digest.digest())
+            with _lock:
+                pixels = _repairs.get(key)
+                if pixels is None:
+                    pixels = _run_manga(crop, m)[sel]
+                    _repairs[key] = pixels
+                    if len(_repairs) > 32:
+                        _repairs.popitem(last=False)
+                else:
+                    _repairs.move_to_end(key)
+            crop[sel] = pixels
+            return
         out = _run_manga(crop, m)
     else:
         x = np.asarray(Image.fromarray(crop).resize((SIZE, SIZE), Image.BICUBIC), dtype=np.float32) / 255.0

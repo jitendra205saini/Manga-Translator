@@ -630,23 +630,22 @@ def _request_key(raw, lang_choice, prev_raws, next_raws):
 async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="", fresh=False,
                          prev_raws=None, next_raws=None, backup=False):
     digest, suffix = await asyncio.to_thread(_request_key, raw, lang_choice, prev_raws, next_raws)
-    job_key = (digest, suffix)
+    # Explicit retries bypass saved results, but identical concurrent clicks
+    # in the same chapter should start only one new translation.
+    job_key = (digest, suffix, page_url, fast, backup) if fresh else (digest, suffix)
     args = (raw, digest, suffix, lang_choice, page_url, fast, fresh, prev_raws, next_raws, backup)
-    if fresh:
-        key, result = await _resolve_page(*args)
-    else:
-        task = _raw_jobs.get(job_key)
-        if task is None:
-            task = asyncio.create_task(_resolve_page(*args))
-            _raw_jobs[job_key] = task
+    task = _raw_jobs.get(job_key)
+    if task is None:
+        task = asyncio.create_task(_resolve_page(*args))
+        _raw_jobs[job_key] = task
 
-            def finished(done):
-                _raw_jobs.pop(job_key, None)
-                if not done.cancelled():
-                    done.exception()  # all callers may have navigated away
+        def finished(done):
+            _raw_jobs.pop(job_key, None)
+            if not done.cancelled():
+                done.exception()  # all callers may have navigated away
 
-            task.add_done_callback(finished)
-        key, result = await asyncio.shield(task)
+        task.add_done_callback(finished)
+    key, result = await asyncio.shield(task)
     ukey = _url_key(url, lang_choice) if url else None
     await _save_url(ukey, key, result)
     return result

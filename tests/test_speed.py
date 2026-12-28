@@ -14,6 +14,48 @@ import llm
 
 
 class SpeedTests(unittest.IsolatedAsyncioTestCase):
+    async def test_startup_continues_after_a_model_fails(self):
+        import server
+        import inpaint
+        with patch.object(server.detector, "available", return_value=True), \
+                patch.object(server.detector, "detect", side_effect=RuntimeError("offline")), \
+                patch.object(server.mangaocr, "available", return_value=False), \
+                patch.object(inpaint, "available", return_value=True), \
+                patch.object(inpaint, "inpaint_region") as cleanup, \
+                patch("indictrans.available", return_value=False), \
+                patch("paddle_ocr.available", return_value=True), \
+                patch("paddle_ocr.recognize") as english:
+            async with server.lifespan(server.app):
+                cleanup.assert_called_once()
+                english.assert_called_once()
+
+    def test_cleanup_cache_matches_context_mask_and_bounds_memory(self):
+        import inpaint
+        import numpy as np
+        from collections import OrderedDict
+        src = np.full((80, 80, 3), 200, np.uint8)
+        mask = np.zeros((80, 80), np.uint8)
+        mask[30:40, 30:40] = 1
+        def clean():
+            arr = src.copy()
+            inpaint.inpaint_region(arr, mask, (20, 20, 60, 60))
+            np.testing.assert_array_equal(arr[mask == 0], src[mask == 0])
+            self.assertTrue(np.all(arr[mask > 0] == 120))
+            return arr
+        with patch.multiple(inpaint, MANGA=True, _repairs=OrderedDict()), \
+                patch.object(inpaint, "available", return_value=True), \
+                patch.object(inpaint, "_run_manga", side_effect=lambda crop, m: np.full_like(crop, 120)) as model:
+            np.testing.assert_array_equal(clean(), clean())
+            self.assertEqual(model.call_count, 1)
+            mask[30, 30] = 0
+            clean()
+            self.assertEqual(model.call_count, 2)
+            for i in range(35):
+                src[15, 15] = i
+                clean()
+            self.assertEqual(model.call_count, 37)
+            self.assertEqual(len(inpaint._repairs), 32)
+
     def test_tilt_retry_budget_and_original_coordinates(self):
         import paddle_ocr as p
         box = (5, 6, 93, 70)
