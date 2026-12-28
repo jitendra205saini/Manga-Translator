@@ -350,7 +350,7 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False, weigh
                     pos.append((int(ox + x - left), int(oy + y - top)))
                     y += bh + gap
                 else:
-                    return font, stroke, lines, pos
+                    return font, stroke, lines, pos, boxes
         return None
 
     best = None
@@ -363,7 +363,7 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False, weigh
         else:
             hi = size - 1
     if best:
-        font, stroke, lines, positions = best
+        font, stroke, lines, positions, boxes = best
         # Add breathing room only after choosing the font, never at its expense.
         if not sfx and 2 <= len(lines) <= 9:
             extra = max(1, font.size // 12)
@@ -379,6 +379,9 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False, weigh
             else:
                 positions = spread
         for i, (line, pos) in enumerate(zip(lines, positions)):
+            if getattr(draw, "_review_rows", None) is not None:
+                l, t, r, b = boxes[i]
+                draw._review_rows.append((pos[0]+l, pos[1]+t, pos[0]+r, pos[1]+b))
             draw.text(pos, line, font=font, fill=_line_fg(fg, i, len(lines)),
                       stroke_width=stroke, stroke_fill=bg)
         return True
@@ -423,6 +426,8 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False, weigh
         row += bottom-top+2
     tile = tile.resize((max(1, int(tw*scale)), max(1, int(th*scale))), Image.Resampling.LANCZOS)
     at = (int(ox + (a+b-tile.width)//2), int(oy + y + (height-tile.height)//2))
+    if getattr(draw, "_review_rows", None) is not None:
+        draw._review_rows.append((*at, at[0]+tile.width, at[1]+tile.height))
     if draw._image.mode == "RGBA":
         draw._image.alpha_composite(tile, dest=at)
     else:
@@ -1398,7 +1403,7 @@ def _gradient_title(orig, groups, i, text, erased=None):
     return panel, (x-20, y-20)
 
 
-def render_ml(img, groups, texts, pre=None):
+def render_ml(img, groups, texts, pre=None, review=None):
     if not any(split_style(t or "")[1].replace("\x01", "").strip() for t in texts):
         return img.copy()
     orig, arr, plans = pre if pre is not None else erase_ml(img, groups)
@@ -1501,6 +1506,8 @@ def render_ml(img, groups, texts, pre=None):
             continue
         layer = Image.new("RGBA", out.size, (0, 0, 0, 0)) if (sigma or angle) else None
         d = ImageDraw.Draw(layer) if layer is not None else draw
+        if review is not None:
+            d._review_rows = review.setdefault(i, []) if not angle and not sfx else None
         center = None
         token = _style.set(style)
         try:
@@ -1529,6 +1536,8 @@ def render_ml(img, groups, texts, pre=None):
         finally:
             _style.reset(token)
         if not placed:
+            if review is not None and not sfx:
+                review[i] = None
             out.paste(img.crop(ebox), ebox)
             continue
         if layer is not None:

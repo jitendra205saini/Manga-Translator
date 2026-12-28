@@ -237,6 +237,50 @@ class SeamTests(unittest.TestCase):
 
 
 class CacheTests(unittest.IsolatedAsyncioTestCase):
+    def test_dialogue_warnings_are_local_and_use_rendered_rows(self):
+        import llm
+        import numpy as np
+        src = np.full((90, 160, 3), 255, np.uint8)
+        for x in (20, 35, 50, 65):
+            src[20:35, x:x+5] = 0
+        group = dict(kind="bubble", text="WAIT HERE", box=(10, 10, 140, 70))
+        groups = [group]*5 + [dict(group, kind="free"), group]
+        lines = ["रुको", "ठहरो", "", "WAIT HERE", "हाँ", "", llm.SFX_MARK+"धम"]
+        rows = {0: [(20, 10, 80, 30)], 1: [(30, 15, 90, 35)], 4: None}
+        with patch.object(tr, "llm", llm):
+            flags = tr._review_dialogue(groups, lines, rows, (src, src), Image.fromarray(src))
+            self.assertIn("Possible original lettering", flags["0"])
+            self.assertIn("Possible overlap", flags["1"])
+            self.assertEqual(flags["2"], ["Missing translation"])
+            self.assertEqual(flags["3"], ["Check English text"])
+            self.assertEqual(flags["4"], ["Text did not fit"])
+            self.assertNotIn("5", flags)
+            self.assertNotIn("6", flags)
+            rows[1] = [(20, 30, 80, 50)]
+            clean = np.full_like(src, 255)
+            self.assertFalse(tr._review_dialogue(groups[:2], lines[:2], rows,
+                                                 (src, clean), Image.fromarray(clean)))
+
+    def test_missing_page_can_be_corrected_and_cleared(self):
+        import render
+        import llm
+        import numpy as np
+        img = Image.new("RGB", (200, 100), "white")
+        box = (10, 10, 180, 90)
+        groups = [dict(kind="bubble", text="Wait here", box=box, thickness=24)]
+        pre = np.asarray(img), np.asarray(img), [("box", box, None, 0, 0, (255,)*3, 24)]
+        with patch.multiple(tr, llm=llm, render_ml=render.render_ml), patch.object(tr, "save_debug"), \
+                patch.object(tr, "erase_ml", return_value=pre):
+            page = tr._render_page(img, groups, [""], pre, "en", "test", 200, 100, 0, 0, 0, 0)
+            self.assertTrue(tr._disk_put("p_review", page))
+            item = tr._edit_sync("p_review", page["revision"], {})["lines"][0]
+            self.assertEqual(item["warnings"], ["Missing translation"])
+            self.assertEqual(item["original"], "Wait here")
+            for value in ("यहीं रुको।", ""):
+                page = tr._edit_sync("p_review", page["revision"], {0: value})
+                item = tr._edit_sync("p_review", page["revision"], {})["lines"][0]
+                self.assertEqual(item, {"source": "Wait here", "hi": value})
+
     async def test_edit_roundtrip_preserves_art_style_and_cache_aliases(self):
         import render
         import llm

@@ -738,17 +738,33 @@ def _edit_sync(key, revision, changes):
     data = page["_editor"]
     groups, lines = data["groups"], data["lines"]
     if not changes:
-        return {"lines": [{"source": g["text"], "hi": llm.strip_marks(line)}
-                          for g, line in zip(groups, lines)]}
+        items = []
+        for i, (g, line) in enumerate(zip(groups, lines)):
+            item = {"source": g["text"], "hi": llm.strip_marks(line)}
+            flags = data.get("review", {}).get(str(i), [])
+            if flags:
+                # Existing Firefox builds display source as a plain-text label.
+                item.update(original=g["text"], warnings=flags)
+                item["source"] = "⚠ " + ", ".join(flags) + " — " + (g["text"] or "Unreadable source")
+            items.append(item)
+        return {"lines": items}
     marks = data["marks"]
+    cleared = set(data.get("cleared", []))
     for index, value in changes.items():
         if not 0 <= index < len(lines) or len(value) > 500 or any(ord(c) < 32 for c in value):
             return {"error": "Invalid correction. Use up to 500 characters per bubble."}
         lines[index] = marks[index] + value.strip() if value.strip() else ""
+        if lines[index]:
+            cleared.discard(index)
+        else:
+            cleared.add(index)
     img = _restore_editor_image(page)
     result = _render_page(img, groups, lines, erase_ml(img, groups), page["lang"],
                           page["provider"], *data["geometry"], editing=True)
     result["_editor"]["marks"] = marks
+    result["_editor"]["cleared"] = sorted(cleared)
+    for index in cleared:
+        result["_editor"].get("review", {}).pop(str(index), None)
     if page.get("missing_edges"):
         result["missing_edges"] = page["missing_edges"]
     result["edited"] = True
@@ -1206,9 +1222,85 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
     return result
 
 
+def _review_dialogue(groups, hindi, rows, pre, out):
+    """Advisory checks for the local editor. Never rewrite or retransmit text."""
+    import cv2
+    import numpy as np
+    flags = {}
+    spans = []
+    def warn(i, reason):
+        flags.setdefault(str(i), set()).add(reason)
+
+    for i, (g, line) in enumerate(zip(groups, hindi)):
+        source = str(g.get("text") or "").strip()
+        if g.get("kind") != "bubble" or "\x01" in line or _credit(source):
+            continue
+        text = llm.strip_marks(line).strip()
+        if not text:
+            if llm._has_words(source):
+                warn(i, "Missing translation")
+            continue
+        if llm._still_english(text) and re.search(r"[A-Za-z]{3}", text):
+            warn(i, "Check English text")
+        if i not in rows:
+            continue
+        if rows[i] is None:
+            warn(i, "Text did not fit")
+            continue
+        spans.extend((t, b, l, r, i) for l, t, r, b in rows[i])
+        # On light bubbles, count original dark strokes that survived both
+        # cleanup and lettering. Skip textured art and oversized OCR boxes.
+        if not re.search(r"[A-Za-z]{3}", source):
+            continue
+        x, y, r, b = map(int, g.get("bbox") or g["box"])
+        if not (0 <= x < r <= out.width and 0 <= y < b <= out.height
+                and (r-x)*(b-y) <= 200000):
+            continue
+        orig = pre[0][y:b, x:r]
+        gray = cv2.cvtColor(orig, cv2.COLOR_RGB2GRAY)
+        if np.count_nonzero(gray > 200) < gray.size * .65:
+            continue
+        ink = gray < 95
+        count = np.count_nonzero(ink)
+        if count < 40:
+            continue
+        left = ink & (cv2.cvtColor(pre[1][y:b, x:r], cv2.COLOR_RGB2GRAY) < 95)
+        if np.count_nonzero(left) < .25 * count:
+            continue
+        final = np.asarray(out.crop((x, y, r, b)))
+        unchanged = left & np.all(final == orig, axis=2)
+        if np.count_nonzero(unchanged) >= .25 * count:
+            stats = cv2.connectedComponentsWithStats(unchanged.astype(np.uint8))[2][1:]
+            if np.count_nonzero((stats[:, 4] >= 7) & (stats[:, 3] >= 5)) >= 3:
+                warn(i, "Possible original lettering")
+
+    active = []
+    for top, bottom, left, right, i in sorted(spans):
+        active = [s for s in active if s[1] > top]
+        for t, b, l, r, j in active:
+            if i == j:
+                continue
+            overlap = min(right, r) - max(left, l)
+            if (overlap > .2 * min(right-left, r-l)
+                    and min(bottom, b)-top > .3 * min(bottom-top, b-t)):
+                warn(i, "Possible overlap")
+                warn(j, "Possible overlap")
+        active.append((top, bottom, left, right, i))
+    return {k: sorted(v) for k, v in flags.items()}
+
+
 def _render_page(img, groups, hindi, pre, lang, provider, own_w, own_h, L, R, n_prev, n_next,
                  editing=False):
-    out = render_ml(img, groups, hindi, pre)
+    rows = {}
+    out = render_ml(img, groups, hindi, pre, review=rows)
+    can_edit = pre is not None and provider != "skip"
+    try:
+        review = _review_dialogue(groups, hindi, rows, pre, out) if can_edit else {}
+    except Exception as exc:
+        # An optional diagnostic must never block delivery of a rendered page.
+        print("[review] skipped:", type(exc).__name__)
+        review = {}
+    editable = can_edit and (editing or any(hindi) or bool(review))
     if not editing:
         save_debug(img, out)
     spill = []
@@ -1231,7 +1323,7 @@ def _render_page(img, groups, hindi, pre, lang, provider, own_w, own_h, L, R, n_
                               "rects": [list(bounds)]})
         out = out.crop((0, L, own_w, L + own_h))
     result = {"image": _b64png(out), "lang": lang, "bubbles": len(groups), "provider": provider}
-    if pre is not None and provider != "skip" and (editing or any(hindi)):
+    if editable:
         # Save only original pixels changed by lettering plus the stitched margins.
         # The editor reconstructs the original from the rendered PNG on demand.
         original = img.crop((0, L, own_w, L + own_h))
@@ -1244,6 +1336,7 @@ def _render_page(img, groups, hindi, pre, lang, provider, own_w, own_h, L, R, n_
         if R:
             undo.paste(img.crop((0, L + own_h, own_w, img.height)), (0, L + own_h))
         result["_editor"] = {
+            "review": review,
             "groups": [dict(kind=g["kind"], text=str(g.get("text") or "")[:500],
                             box=list(map(int, g["box"])), thickness=float(g["thickness"]),
                             bbox=list(map(int, g["bbox"])) if g.get("bbox") else None) for g in groups],
