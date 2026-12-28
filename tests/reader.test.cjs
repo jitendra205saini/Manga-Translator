@@ -18,7 +18,7 @@ function reader(send, probe = () => ({cached:false})) {
     console: { warn() {}, log() {} }, queueMicrotask, setTimeout: timer, setInterval: timer,
     clearTimeout: id => timers.delete(id), clearInterval: id => timers.delete(id),
     chrome: { runtime: { onMessage: { addListener(fn) { ctx.message = fn; } },
-      sendMessage: async msg => msg.type === "translate" ? (msg.probe ? probe(msg) : send(msg)) : msg.type.startsWith("library") || msg.type === "editPage" ? send(msg) : null } },
+      sendMessage: async msg => msg.type === "translate" ? (msg.probe ? probe(msg) : send(msg)) : msg.type.startsWith("library") || msg.type === "editPage" || msg.type === "serverReady" ? send(msg) : null } },
     report(img, state) { if (state) badges.set(img, state); else badges.delete(img); }
   };
   const code = fs.readFileSync("extension/content.js", "utf8").replace(/\}\)\(\);\s*$/, `
@@ -447,6 +447,40 @@ test("a timed out first page releases later results before retry", async () => {
   await tick();
   assert.deepEqual(r.shown, [2]);
   assert.ok(r.timers.has(3000));
+});
+
+test("one health loop resumes only unfinished pages after server restart", async () => {
+  let checks = 0, probes = 0, offline = false;
+  const translated = [];
+  const r = reader(msg => {
+    if (msg.type === "serverReady") return {ready:++checks === 2};
+    translated.push(msg.url);
+    return {image:"new"};
+  }, msg => {
+    probes++;
+    if (offline) return {serverDown:true, retry:true, error:"offline"};
+    return msg.url.endsWith("/2") ? {image:"disk"} : {cached:false};
+  });
+  r.enqueue(r.image(1));
+  await tick();
+  offline = true;
+  r.doc.images = Array.from({length:20}, (_, i) => r.image(21-i));
+  r.ctx.message({type:"wholeChapter"}, null, () => {});
+  await tick();
+  const stalled = probes;
+  r.timers.get(2000)();
+  await tick();
+  r.scan();
+  await tick();
+  assert.equal(probes, stalled);
+  assert.deepEqual(r.shown, [1]);
+  offline = false;
+  r.timers.get(4000)();
+  await tick();
+  assert.equal(checks, 2);
+  assert.equal(translated.length, 20);
+  assert.deepEqual(r.shown, Array.from({length:21}, (_, i) => i+1));
+  assert.equal(r.badges.size, 0);
 });
 
 test("offline probes skip downloads and online cancels the old retry", async () => {

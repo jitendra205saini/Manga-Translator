@@ -510,7 +510,8 @@
     }
     el.classList.toggle("work", state === "work");
     el.classList.toggle("limit", state === "limit");
-    el.querySelector("span").textContent = state === "work" ? "अनुवाद हो रहा है…" : state === "limit" ? limitText() : "कतार में…";
+    el.querySelector("span").textContent = state === "work" ? "अनुवाद हो रहा है…" :
+      state === "limit" ? limitText() : state === "server" ? "सर्वर का इंतज़ार है…" : "कतार में…";
     place(img, el);
   }
   function place(img, el) {
@@ -556,7 +557,40 @@
     queueMicrotask(() => { scheduled = false; pump(); });
   }
 
+  // One local health check per tab while the server restarts. Leave completed
+  // pages in place and resume the remaining queue through normal cache probes.
+  let outage = null;
+  function waitForServer(img) {
+    if (img.isConnected && !img.dataset.mtDone) {
+      if (!queue.includes(img)) queue.push(img);
+      sortNeeded = true;
+      badge(img, "server");
+    } else {
+      seen.delete(img);
+      badge(img, null);
+    }
+    if (outage) return;
+    warming.clear();
+    const state = outage = {delay: 2000};
+    async function check() {
+      if (!on || outage !== state) return;
+      let status;
+      try { status = await chrome.runtime.sendMessage({type:"serverReady"}); } catch {}
+      if (!on || outage !== state) return;
+      if (status?.ready) {
+        outage = null;
+        sortNeeded = true;
+        schedulePump();
+      } else {
+        state.delay = Math.min(10000, state.delay * 2);
+        state.timer = setTimeout(check, state.delay);
+      }
+    }
+    state.timer = setTimeout(check, state.delay);
+  }
+
   function pump() {
+    if (outage) return;
     if (!on || !queue.length || active >= WORKERS) return;
     if (sortNeeded) {
       const top = new Map(queue.map(img => [img, img.getBoundingClientRect().top]));
@@ -769,6 +803,7 @@
           ? await warm.result
           : await requestPage({ type: "translate", url: src, probe: true }, img, id);
         if (id !== generation) return;
+        if (cached?.serverDown) { waitForServer(img); return; }
         if (cached?.retry && cached.error) throw new Error(cached.error);
         if (!cached?.image && !cached?.no_text) cached = null;
       }
@@ -797,6 +832,11 @@
       if (!saved && (!res || res.provider === "skip" ||
           (!res.image && !res.error && !res.retry_after && res.bubbles !== 0 && !res.no_text))) {
         throw new Error("No usable translation response");
+      }
+      if (res?.serverDown) {
+        if (msg.fresh && src === sourceOf(img)) fresh.add(img);
+        waitForServer(img);
+        return;
       }
       if (res?.error && !res.retry_after) throw new Error(res.error);
       if (!img.isConnected && res?.image && !res.spill?.length && !res.missing_edges?.length &&
@@ -956,6 +996,8 @@
   }
 
   function stop() {
+    if (outage) clearTimeout(outage.timer);
+    outage = null;
     editor?.close();
     if (io) io.disconnect();
     if (mo) mo.disconnect();

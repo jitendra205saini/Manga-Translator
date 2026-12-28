@@ -161,7 +161,8 @@ async function postServer(body) {
       body: JSON.stringify(body),
     });
   } catch (e) {
-    return { error: "Cannot reach the local server. Open 'Manga Translator' from the Start menu.", retry: true };
+    return { error: "Cannot reach the local server. Open 'Manga Translator' from the Start menu.",
+      retry: true, serverDown: e.name === "TypeError" };
   }
   return await res.json();
 }
@@ -237,6 +238,13 @@ async function libraryRequest(msg, tab) {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const tab = sender.tab;
+  if (msg.type === "serverReady" && tab) {
+    fetch(SERVER + "/health", {signal: AbortSignal.timeout(3500), cache:"no-store"})
+      .then(r => r.ok ? r.json() : null)
+      .then(data => sendResponse({ready: data?.ok === true}))
+      .catch(() => sendResponse({ready:false}));
+    return true;
+  }
   if (msg.type === "editPage" && tab) {
     (async () => {
       if (!(await isOn(tab.id))) throw Error("Turn translation on first.");
