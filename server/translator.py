@@ -929,7 +929,9 @@ def _expand_seam(page, stitched, dets, prev_raws, next_raws):
     return (wider, updated) if changed else (stitched, dets)
 
 
-_SOUNDS = {"DRIP": "टप!", "CLICK": "क्लिक!", "STRUGGLE": "छटपट!",
+_SOUNDS = {"TAK": "टक!", "TAT": "टप!", "HALT": "रुक!", "SWISH": "स्विश!",
+           "CRASH": "धड़ाम!", "AAHRUUHAAA": "आऽऽहूँऽऽ!",
+           "DRIP": "टप!", "CLICK": "क्लिक!", "STRUGGLE": "छटपट!",
            "BOOM": "धड़ाम!", "BANG": "धाँय!", "THUD": "धप्प!", "WHAM": "धड़ाम!",
            "WHOOSH": "फूँऽ!", "SPLASH": "छपाक!", "CLANG": "टनन्!", "SMACK": "चटाक!",
            "SWOOSH": "सर्र!", "BEEP": "बीप!", "DING": "टिंग!", "THUMP": "धप!",
@@ -943,6 +945,10 @@ def _sound_beats(text):
     word = re.sub(r"^SFX\s*[:：-]\s*", "", (text or "").strip().upper()).rstrip("!.…")
     if not word or len(word) > 96:
         return ()
+    if re.fullmatch(r"A{2,}H+R+U{2,}[\s-]*H+A{2,}H?", word):
+        return ("AAHRUUHAAA",)
+    if re.fullmatch(r"(?:TAT){2,4}", word):
+        return ("TAT",)*(len(word)//3)
     if re.fullmatch(r"[A-Z](?:[\s-]+[A-Z]){2,15}", word):
         word = re.sub(r"[\s-]", "", word)
     parts = re.split(r"[\s!.,…–—-]+", word)
@@ -954,6 +960,22 @@ def _sound_beats(text):
 
 def _cry(text):
     return bool(re.fullmatch(r"UGH[,\s]+AH[!.…]*", (text or "").strip().upper()))
+
+
+def _retry_sound(crop):
+    try:
+        reads = paddle_ocr.english_sound_reads(crop)
+    except Exception:
+        return ""
+    votes = {}
+    for word, score in reads:
+        beats = _sound_beats(word)
+        if beats and score >= .86:
+            votes.setdefault(beats, []).append(score)
+    if len(votes) != 1:
+        return ""
+    beats, scores = next(iter(votes.items()))
+    return " ".join(beats) if len(scores) >= 2 and max(scores) >= .94 else ""
 
 
 def _detect_with_sounds(img):
@@ -978,6 +1000,10 @@ def _detect_with_sounds(img):
             continue
         if score >= .94 and _sound_key(word):
             keep.append(dict(d, confirmed_sound=word))
+        elif score < .8:
+            sound = _retry_sound(img.crop((x,y,r,b)))
+            if sound:
+                keep.append(dict(d, confirmed_sound=sound))
     return keep
 
 
@@ -1058,6 +1084,7 @@ async def _screen_artwork(img, groups, lang):
         blocked.update(await asyncio.to_thread(_logo_matches, img, free))
     budget = 3
     dialogue_budget = 2
+    sound_budget = 2
     for g in free:
         if not budget:
             break
@@ -1081,6 +1108,14 @@ async def _screen_artwork(img, groups, lang):
                 continue
         if id(g) in blocked or (g.get("text") or "").strip():
             continue
+        if (lang == "en" and sound_budget and 24 <= b-y <= 480 and 32 <= r-x <= 700
+                and .55 <= (r-x)/(b-y) <= 3 and paddle_ocr.available("en")):
+            sound_budget -= 1
+            sound = await asyncio.to_thread(_retry_sound, img.crop((x,y,r,b)))
+            if sound:
+                g.update(text=sound, confirmed_sound=True)
+                budget -= 1
+                continue
         if not (12 <= b - y <= 240 and 24 <= r - x <= 1600 and
                 r - x >= (0.75 if lang == "en" else 2) * (b - y)):
             continue
@@ -1277,7 +1312,7 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
                 print(f"[translate] koi translator nahi chala ({e}): page original")
                 provider = "skip"
                 hindi = [""] * len(groups)
-        if lang == "en" and provider != "skip":
+        if lang == "en":
             hindi = [_sound_fallback(g, h) for g, h in zip(groups, hindi)]
         hindi = [llm.SFX_MARK + g["_ko_sound"] + "!" if g.get("_ko_sound") else h
                  for g, h in zip(groups, hindi)]

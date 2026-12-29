@@ -155,6 +155,21 @@ def _retry_tilted(arr, detections, results, sess, chars):
             results[i] = text, score
 
 
+def english_sound_reads(crop):
+    """Batch upright and slanted readings of one isolated comic effect."""
+    with _lock:
+        sess, chars = _load("en")
+    arr = cv2.cvtColor(np.asarray(crop.convert("RGB")), cv2.COLOR_RGB2BGR)
+    h, w = arr.shape[:2]
+    variants = [arr]
+    for slope in (-.55, -.28, 0, .28, .55):
+        transform = np.float32([[1, 0, 0], [-slope, 1, slope*w/2]])
+        flat = cv2.warpAffine(arr, transform, (w,h), borderMode=cv2.BORDER_REPLICATE)
+        variants.append(cv2.resize(flat, (max(w,2*h),h)))
+    with _lock:
+        return _rec_batch(sess, chars, variants)
+
+
 def korean_sound_reads(crop):
     """Recognize an already localized effect without a second detection pass."""
     with _lock:

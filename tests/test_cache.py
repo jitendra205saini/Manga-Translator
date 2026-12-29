@@ -149,7 +149,10 @@ class ArtworkTests(unittest.IsolatedAsyncioTestCase):
         import llm
         with patch.object(tr, "llm", llm):
             for word, hi in [("SFX: rumbling", "गड़गड़!"), ("BOOOOM!!", "धड़ाम!"),
-                             ("BEEEEP...", "बीप!"), ("SPLAAASH", "छपाक!")]:
+                             ("BEEEEP...", "बीप!"), ("SPLAAASH", "छपाक!"),
+                             ("TAK", "टक!"), ("HALT", "रुक!"), ("CRASH", "धड़ाम!"),
+                             ("SWISH", "स्विश!"), ("SWOOSH", "सर्र!"),
+                             ("TATTATTAT", "टप टप टप!"), ("AAHRUUUUHAAAA", "आऽऽहूँऽऽ!")]:
                 g = dict(kind="free", text=word)
                 self.assertEqual(tr._sound_fallback(g, word), llm.SFX_MARK + hi)
                 self.assertEqual(tr._sound_fallback(dict(g, speech=True), ""), "")
@@ -237,6 +240,15 @@ class SeamTests(unittest.TestCase):
 
 
 class CacheTests(unittest.IsolatedAsyncioTestCase):
+    def test_sound_retry_requires_consensus(self):
+        with patch.object(tr.paddle_ocr, "english_sound_reads", create=True) as reads:
+            reads.return_value = [("TAT", .98), ("Tat!", .92)]
+            self.assertEqual(tr._retry_sound(None), "TAT")
+            reads.return_value.append(("TAK", .99))
+            self.assertEqual(tr._retry_sound(None), "")
+            reads.return_value = [("CRASH", .99), ("CRASH", .55)]
+            self.assertEqual(tr._retry_sound(None), "")
+
     async def test_weak_art_requires_confirmed_sound(self):
         page = Image.new("RGB", (500, 500))
         candidates = [dict(label="text_free", box=(10,y,170,y+70), score=.19)

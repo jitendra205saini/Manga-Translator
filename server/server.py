@@ -167,6 +167,22 @@ def _mask(k):
     return m + (f" (+{len(keys) - 1} more)" if len(keys) > 1 else "")
 
 
+@app.get("/studio/")
+def sfx_studio():
+    return FileResponse(os.path.join(HERE, "sfx-studio.html"),
+                        headers={"X-Frame-Options": "DENY", "Cache-Control": "no-cache"})
+
+
+@app.get("/studio/fonts/{name}")
+def studio_font(name: str):
+    if name not in {"Kalam-Bold.ttf", "Kalam-Regular.ttf", "YatraOne-Regular.ttf", "Baloo2.ttf"}:
+        return JSONResponse({}, status_code=404)
+    path = os.path.join(HERE, "fonts", name)
+    if not os.path.isfile(path):
+        return JSONResponse({}, status_code=404)
+    return FileResponse(path, media_type="font/ttf")
+
+
 @app.get("/setup")
 async def setup_page():
     return FileResponse(os.path.join(HERE, "setup.html"))

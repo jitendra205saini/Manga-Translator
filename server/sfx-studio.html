@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SFX Studio · Manga Translator</title>
+<style>
+@font-face{font-family:Kalam;src:url(fonts/Kalam-Regular.ttf);font-weight:400}
+@font-face{font-family:Kalam;src:url(fonts/Kalam-Bold.ttf);font-weight:700}
+@font-face{font-family:Yatra;src:url(fonts/YatraOne-Regular.ttf)}
+@font-face{font-family:Baloo;src:url(fonts/Baloo2.ttf);font-weight:400 900}
+*{box-sizing:border-box}body{margin:0;background:#101318;color:#eef1f6;font:15px system-ui}
+header,nav,label,.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{padding:16px 4%;border-bottom:1px solid #343942}strong{font-size:21px}small,p{color:#adb8c8}
+main{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:24px;padding:3% 4%}
+aside{background:#1a1f28;padding:20px;border-radius:16px}section{min-width:0}
+button,input,select{font:inherit;color:inherit;background:#292f3b;border:1px solid #404858;border-radius:8px;padding:9px;min-width:0}
+button,select,input[type=color]{cursor:pointer}button:hover{border-color:#72ead0}button.primary{color:#122522;background:#72ead0;font-weight:700}
+nav{justify-content:flex-start;flex-wrap:wrap;margin-bottom:16px}canvas{display:block;width:100%;border-radius:14px;touch-action:none;background:radial-gradient(ellipse at center,#505975,#222634 80%)}
+input[type=text],select,input[type=range]{width:100%;margin:6px 0 13px}input[type=text]{font-size:22px}
+input[type=range]{padding:0;accent-color:#72ead0}output{color:#72ead0;font-variant-numeric:tabular-nums}
+input[type=color]{padding:2px;width:48px;height:34px}p{line-height:1.6}input[type=checkbox]{accent-color:#72ead0}
+@media(max-width:780px){main{grid-template-columns:1fr}header small{display:none}}
+</style>
+<header><strong>SFX Studio <small> / Manga Translator</small></strong><div class="row"><button id="reset">Reset</button><button class="primary" id="save">Save PNG</button></div></header>
+<main><section><nav id="presets"></nav>
+<canvas width="1200" height="900" id="stage" aria-label="Hindi lettering preview"></canvas>
+<p>Drag the mint dots to bend the edges. The orange handle rotates the word. <span id="dimensions"></span></p>
+<label style="justify-content:flex-start"><input type="checkbox" checked id="guides"> Show handles</label>
+</section><aside>
+<label for="word">Sound effect</label><input type="text" id="word" value="धड़ाम!" maxlength="60" dir="auto">
+<select id="font" aria-label="Font"><option>Yatra</option><option>Kalam</option><option>Baloo</option><option>Nirmala UI</option></select>
+<label for="weight">Font weight</label>
+<select id="weight"><option value="400">Regular</option><option value="700" selected>Bold</option><option value="800">Extra bold</option></select>
+<div id="lettering"></div>
+<div id="sliders"></div>
+<div class="row"><label>Start<input id="start" type="color" value="#ffe47a"></label><label>End<input id="end" type="color" value="#ef4935"></label></div>
+<p><label>Outline<input id="stroke" type="color" value="#161121"></label></p>
+</aside></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), stage=$('stage'), ctx=stage.getContext('2d');
+const source=document.createElement('canvas'), layer=document.createElement('canvas');
+const specs=[
+ ['angle','Rotate',0,360,0,'°'],['sx','Width',30,240,100,'%'],['sy','Height',30,300,115,'%'],
+ ['bend','Curve',-150,150,40,'%'],['wave','Wave',-75,75,0,'%'],['taper','Taper',-75,75,0,'%'],
+ ['slant','Slant',-60,60,0,'%'],['size','Font size',32,420,190,' px'],
+ ['ink','Letter thickness',0,12,0,'%'],['border','Outline thickness',0,20,4,'%']];
+const presets=[
+ ['Crash','धड़ाम!',350,110,145,40,0,15,10],
+ ['Swoosh','सर्र!',330,170,105,0,26,-46,28],
+ ['Ding','टिंग!',15,95,165,10,0,20,8],
+ ['Footsteps','टप टप टप!',0,140,120,0,16,0,0],
+ ['Roar','आऽऽहूँऽऽ!',65,130,180,-55,18,45,-10]];
+let offsets,handles,view,drag=null,frame=0,signature='';
+for(const [id,title,min,max,value] of specs){
+ const target=['size','ink','border'].includes(id)?'lettering':'sliders';
+ $(target).insertAdjacentHTML('beforeend','<label for="'+id+'">'+title+'<output id="'+id+'Val"></output></label><input type="range" id="'+id+'" min="'+min+'" max="'+max+'" value="'+value+'">');
+}
+function reset(values=[]){
+ offsets=[Array(4).fill(0),Array(4).fill(0)];
+ specs.forEach(([id,,,base],i)=>{if(!values.length||i<values.length)$(id).value=values[i]??base});
+ if(!values.length)$('weight').value='700';
+ schedule();
+}
+for(const [title,word,...values] of presets){
+ const btn=document.createElement('button');btn.textContent=title;
+ btn.onclick=()=>{$('word').value=word;reset(values)};$('presets').append(btn);
+}
+$('reset').onclick=()=>reset();
+const num=id=>Number($(id).value);
+function curve(u,points){
+ const v=1-u;
+ return v*v*v*points[0]+3*v*v*u*points[1]+3*v*u*u*points[2]+u*u*u*points[3];
+}
+function bounds(u,p,offsets){
+ const mid=-4*u*(1-u)*p.bend/100 + Math.sin(2*Math.PI*u)*p.wave/100;
+ const half=(1+(2*u-1)*p.taper/100)/2;
+ const top=mid-half+curve(u,offsets[0]), bottom=mid+half+curve(u,offsets[1]);
+ const center=(top+bottom)/2, radius=Math.max(.08,(bottom-top)/2);
+ return [center-radius,center+radius];
+}
+function shape(){
+ const word=$('word').value.trim()||'…', family=$('font').value;
+ const size=num('size'),weight=num('weight');
+ const font=weight+' '+size+'px "'+family+'","Nirmala UI",sans-serif';
+ // Fixed-weight faces need a little extra ink for the heaviest style.
+ const extra=weight===800 && family!=='Baloo' ? .035 : 0;
+ const ink=size*(num('ink')/100+extra);
+ const outline=size*num('border')/100;
+ const key=[word,font,ink,outline,$('start').value,$('end').value,$('stroke').value].join('|');
+ if(key===signature)return;
+ const c=source.getContext('2d');c.font=font;
+ const m=c.measureText(word),pad=Math.ceil(4+ink/2+outline);
+ const width=Math.ceil(m.actualBoundingBoxLeft+m.actualBoundingBoxRight+2*pad);
+ const height=Math.ceil(m.actualBoundingBoxAscent+m.actualBoundingBoxDescent+2*pad);
+ const scale=Math.min(1,3200/width);
+ source.width=Math.ceil(width*scale);source.height=Math.ceil(height*scale);
+ c.scale(scale,scale);c.font=font;c.lineJoin='round';
+ const x=pad+m.actualBoundingBoxLeft,y=pad+m.actualBoundingBoxAscent;
+ const gradient=c.createLinearGradient(0,0,width,0);
+ gradient.addColorStop(0,$('start').value);gradient.addColorStop(1,$('end').value);
+ c.fillStyle=gradient;c.strokeStyle=$('stroke').value;
+ if(outline){c.lineWidth=ink+2*outline;c.strokeText(word,x,y)}
+ if(ink){c.strokeStyle=gradient;c.lineWidth=ink;c.strokeText(word,x,y)}
+ c.fillText(word,x,y);signature=key;
+ document.fonts.load(font,word).then(fonts=>{if(fonts.length&&key===signature&&!loaded.has(font)){
+  loaded.add(font);signature='';schedule();
+ }}).catch(()=>{});
+}
+const loaded=new Set();
+function render(){
+ shape();
+ const p=Object.fromEntries(specs.map(([id,,,,,unit])=>{ $(id+'Val').value=num(id)+unit;return [id,num(id)] }));
+ const w=Math.round(source.width*p.sx/100),h=source.height*p.sy/100;
+ const a=p.angle*Math.PI/180,sl=p.slant/100;
+ let low=Infinity,high=-Infinity;
+ const strips=Array.from({length:w},(_,i)=>{
+  const [t,b]=bounds(i/(w-1),p,offsets);low=Math.min(low,t*h);high=Math.max(high,b*h);
+  return [t*h,b*h];
+ });
+ layer.width=w;layer.height=Math.ceil(high-low)+4;
+ const c=layer.getContext('2d');
+ for(let i=0;i<w;i++){
+  const [top,bottom]=strips[i];
+  c.drawImage(source,i*source.width/w,0,source.width/w,source.height,i,top-low+2,1,bottom-top);
+ }
+ const cos=Math.cos(a),sin=Math.sin(a);
+ const M=new DOMMatrix([cos,sin,-sin-sl*cos,cos-sl*sin,0,0]);
+ const corners=[0,w].flatMap(x=>[0,layer.height].map(y=>M.transformPoint({x:x-w/2,y:y-layer.height/2})));
+ const ex=Math.max(...corners.map(q=>Math.abs(q.x))),ey=Math.max(...corners.map(q=>Math.abs(q.y)));
+ const zoom=(drag&&!drag.rotate)?drag.zoom:Math.min(510/ex,345/ey,1);
+ const exportScale=Math.min(1,2040/Math.max(ex,ey));
+ $('dimensions').textContent='Preview '+Math.round(zoom*100)+'% · Transparent PNG '+(Math.ceil(2*ex*exportScale)+8)+' × '+(Math.ceil(2*ey*exportScale)+8)+' px';
+ const center=(high+low)/2;
+ const matrix=new DOMMatrix().translate(600,450).scale(zoom).multiply(M).translate(-w/2,-(drag?.center??center));
+ ctx.clearRect(0,0,1200,900);ctx.save();ctx.setTransform(matrix);ctx.drawImage(layer,0,low-2);ctx.restore();
+ view={matrix,zoom,center,h,ex,ey,M};handles=[];
+ if(!$('guides').checked)return;
+ for(let side=0;side<2;side++){
+  for(let j=0;j<4;j++){
+   const u=j/3,pt=matrix.transformPoint({x:u*(w-1),y:h*bounds(u,p,offsets)[side]});
+   handles.push({x:pt.x,y:pt.y,side,j});
+  }
+ }
+ const rot=matrix.transformPoint({x:w/2,y:low-50/zoom});
+ handles.push({x:rot.x,y:rot.y,rotate:true});
+ for(const q of handles){
+  ctx.fillStyle=q.rotate?'#ffab52':'#72ead0';ctx.beginPath();ctx.arc(q.x,q.y,10,0,2*Math.PI);ctx.fill();
+  ctx.strokeStyle='#101318';ctx.lineWidth=3;ctx.stroke();
+ }
+}
+function schedule(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;render()})}
+function point(e){const r=stage.getBoundingClientRect();return {x:(e.clientX-r.left)*1200/r.width,y:(e.clientY-r.top)*900/r.height}}
+stage.onpointerdown=e=>{
+ const q=point(e),hit=handles.find(k=>Math.hypot(k.x-q.x,k.y-q.y)<24);
+ if(!hit)return;
+ stage.setPointerCapture(e.pointerId);
+ drag={...hit,...view,start:q,angle:num('angle'),initial:offsets.map(row=>row.slice())};
+};
+stage.onpointermove=e=>{
+ if(!drag)return;
+ const q=point(e),d=drag;
+ if(d.rotate){
+  const theta=k=>Math.atan2(k.y-450,k.x-600);
+  $('angle').value=(d.angle+(theta(q)-theta(d.start))*180/Math.PI+720)%360;
+ }else{
+  const inv=d.matrix.inverse(),delta=(inv.transformPoint(q).y-inv.transformPoint(d.start).y)/d.h;
+  const row=offsets[d.side],old=d.initial[d.side],j=d.j;
+  const change=Math.max(-1,Math.min(1,delta));
+  const weights=[[1,-5/6,1/3,0],[0,3,-1.5,0],[0,-1.5,3,0],[0,1/3,-5/6,1]][j];
+  for(let i=0;i<4;i++)row[i]=old[i]+weights[i]*change;
+ }
+ schedule();
+};
+stage.onlostpointercapture=()=>{drag=null;schedule()};
+document.oninput=schedule;
+$('save').onclick=async()=>{
+ shape();await document.fonts.ready;signature='';render();
+ const {ex,ey,M}=view, png=document.createElement('canvas');
+ const scale=Math.min(1,2040/Math.max(ex,ey));
+ png.width=Math.ceil(2*ex*scale)+8;png.height=Math.ceil(2*ey*scale)+8;
+ const c=png.getContext('2d');c.translate(png.width/2,png.height/2);c.scale(scale,scale);
+ c.transform(M.a,M.b,M.c,M.d,0,0);c.drawImage(layer,-layer.width/2,-layer.height/2);
+ const link=document.createElement('a');link.href=png.toDataURL();link.download='Hindi-SFX.png';link.click();
+};
+reset(presets[0].slice(2));
+</script></html>

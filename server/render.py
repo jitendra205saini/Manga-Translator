@@ -899,6 +899,10 @@ def _angled_sound(out, text, box, fg, angle, sigma, tile=None, curves=None):
         return False
     if tile is None:
         l, t, r, b = _derotate_box(box, angle) if angle else box
+        # Near the box diagonal, inverse rotation can leave only a few
+        # pixels of height. Shape at a readable size before fitting the tilt.
+        if angle and b-t < h*.6:
+            r, b = l+w, t+h
         tile = Image.new("RGBA", (r - l + 4, b - t + 4))
         if not draw_sfx(ImageDraw.Draw(tile), text, (2, 2, tile.width-2, tile.height-2), fg):
             return False
