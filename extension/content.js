@@ -313,7 +313,7 @@
   // A lazy neighbour can arrive after the owner is already marked mtDone.
   // Keep the visible translation until a better stitched result is ready.
   function checkEdges() {
-    if (!on || edgeJob || active || queue.length) return;
+    if (!on || edgeJob || document.hidden) return;
     for (const [img, o] of originals) {
       if (!img.isConnected || !img.complete || (!o.deferred && !o.missing?.length)) continue;
       const prev = stack(img, -1), next = stack(img, 1);
@@ -352,7 +352,10 @@
         addSpills(res, img, prev, next);
         compose(img);
       }).catch(e => console.warn("[manga-tr] edge retry", e)).finally(() => {
-        if (edgeJob === job) edgeJob = null;
+        if (edgeJob === job) {
+          edgeJob = null;
+          setTimeout(checkEdges, 250);
+        }
       });
       edgeJob = job;
       return;
@@ -807,7 +810,7 @@
         if (cached?.retry && cached.error) throw new Error(cached.error);
         if (!cached?.image && !cached?.no_text) cached = null;
       }
-      const neighbours = !lazy && !saved && (!cached || cached.no_text || cached.spill || cached.missing_edges);
+      const neighbours = !saved && (!cached || cached.no_text || cached.spill || cached.missing_edges);
       const prev = neighbours ? stack(img, -1) : [], next = neighbours ? stack(img, 1) : [];
       if (needsEdges(cached, prev, next)) cached = null;
       const msg = { type: "translate", image: lazy || saved || cached ? null : canvasBase64(img), fresh: fresh.delete(img), checked: true };

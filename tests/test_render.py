@@ -13,6 +13,59 @@ from PIL import Image, ImageDraw
 
 
 class Rendering(unittest.TestCase):
+    def test_fit_whole_sound_and_limit_distortion(self):
+        tile = Image.new("RGBA", (120, 80))
+        ImageDraw.Draw(tile).rectangle((10, 15, 109, 64), fill="red")
+        self.assertEqual(r._fit_sound(tile, 100, 90).size, (100, 90))
+        self.assertEqual(r._fit_sound(tile, 400, 50).size, (195, 50))
+        self.assertEqual(r._fit_sound(tile, 800, 520).size, (195, 98))
+        self.assertIsNone(r._fit_sound(Image.new("RGBA", (30, 30)), 80, 80))
+
+    def test_sound_without_tilt_stays_in_lettering_box(self):
+        for sigma in (0, 1):
+            im = Image.new("RGB", (240, 180), "white")
+            self.assertTrue(r._angled_sound(im, "धड़ाम!", (20, 20, 220, 160),
+                                            (0,0,0), 0, sigma))
+            y, x = np.nonzero(np.asarray(im)[:,:,0] < 200)
+            self.assertGreater(np.ptp(y), 80)
+            self.assertTrue(x.min() >= 20 and x.max() < 220)
+            self.assertTrue(y.min() >= 20 and y.max() < 160)
+
+    def test_gradient_sound_follows_original_slope(self):
+        patch = np.full((300,400,3), 45, np.uint8)
+        for i in range(4):
+            x,y = 32+i*90,24+i*26
+            patch[y:y+166,x:x+62] = 255
+            patch[y+5:y+161,x+5:x+57] = (50+45*i,50,210-45*i)
+        tile = r._outlined_gradient(patch, "टिंग!")
+        self.assertIsNotNone(tile)
+        ys,xs = np.nonzero(np.asarray(tile).max(axis=2)>125)
+        self.assertGreater(np.ptp(ys), 160)
+        self.assertGreater(ys[xs>280].mean(),ys[xs<120].mean()+25)
+        self.assertIsNone(r._outlined_gradient(np.zeros_like(patch), "टिंग!"))
+
+    def test_stroke_angle_tracks_rising_letters(self):
+        clean = np.full((120, 240, 3), 170, np.uint8)
+        patch = clean.copy()
+        for x in range(10,230,30):
+            y = 90 - x//3
+            patch[y:y+18,x:x+12] = 0
+        self.assertAlmostEqual(r._stroke_angle(patch, clean, 0), -18, delta=2)
+        self.assertEqual(r._stroke_angle(clean, clean, 12), 12)
+
+    def test_sound_rim_touching_gutter(self):
+        patch = np.full((100, 180, 3), 120, np.uint8)
+        patch[:, :60] = 255
+        patch[25:75, 57:121] = 255
+        patch[30:70, 62:116] = 0
+        cleaned = patch.copy()
+        cleaned[30:70, 62:116] = 120
+        fixed = r._outlined_sound(patch, cleaned)
+        self.assertIsNotNone(fixed)
+        self.assertLess(fixed[26:29, 80:100].mean(), 180)
+        np.testing.assert_array_equal(fixed[:, :40], patch[:, :40])
+        self.assertIsNone(r._outlined_sound(patch, patch))
+
     def test_blurred_dialogue_uses_local_layer_and_page_coordinates(self):
         im = Image.new("RGB", (500, 3000), "white")
         box = (120, 2500, 380, 2660)

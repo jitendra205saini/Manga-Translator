@@ -310,7 +310,7 @@ def ml_groups(img, lines, lang, dets=None, allow_ja=True, strip=None):
             mine.sort(key=lambda l: (-l["box"][2], l["box"][1]))
         else:
             mine.sort(key=lambda l: (l["box"][1], l["box"][0]))
-        text = sep.join(l["text"] for l in mine)
+        text = d.get("confirmed_sound") or sep.join(l["text"] for l in mine)
         if d.get("mocr"):  # Japanese: manga-ocr Windows OCR se kahin behtar (khada text, furigana)
             text = d["mocr"]
         if lang == "en" and text:
@@ -324,6 +324,7 @@ def ml_groups(img, lines, lang, dets=None, allow_ja=True, strip=None):
                 bbox = max(cands, key=lambda b: (round(_overlap_frac(box, b), 2), -_area(b)))
         th = statistics.median([_thick(l["box"]) for l in mine]) if mine else             max(16, min(40, min(box[2] - box[0], box[3] - box[1]) / 3))
         groups.append({"lines": mine, "text": text, "box": box, "bbox": bbox,
+                       "confirmed_sound": bool(d.get("confirmed_sound")),
                        "speech": d["label"] == "text_bubble",
                        "kind": "bubble" if bbox else "free", "vertical": False, "thickness": th})
     if lang not in CJK_LANGS:
@@ -928,7 +929,8 @@ def _expand_seam(page, stitched, dets, prev_raws, next_raws):
     return (wider, updated) if changed else (stitched, dets)
 
 
-_SOUNDS = {"BOOM": "धड़ाम!", "BANG": "धाँय!", "THUD": "धप्प!", "WHAM": "धड़ाम!",
+_SOUNDS = {"DRIP": "टप!", "CLICK": "क्लिक!", "STRUGGLE": "छटपट!",
+           "BOOM": "धड़ाम!", "BANG": "धाँय!", "THUD": "धप्प!", "WHAM": "धड़ाम!",
            "WHOOSH": "फूँऽ!", "SPLASH": "छपाक!", "CLANG": "टनन्!", "SMACK": "चटाक!",
            "SWOOSH": "सर्र!", "BEEP": "बीप!", "DING": "टिंग!", "THUMP": "धप!",
            "CLINK": "खनक!", "RUMBLING": "गड़गड़!", "BUZZ": "भन्न!", "KNOCK": "खट!",
@@ -952,6 +954,31 @@ def _sound_beats(text):
 
 def _cry(text):
     return bool(re.fullmatch(r"UGH[,\s]+AH[!.…]*", (text or "").strip().upper()))
+
+
+def _detect_with_sounds(img):
+    candidates = detector.detect(img, threshold=.18)
+    keep = [d for d in candidates if d.get("score", 1) >= .3]
+    budget = 2
+    for d in sorted(candidates, key=lambda v: -v.get("score", 1)):
+        if d["label"] != "text_free" or d.get("score", 1) >= .3:
+            continue
+        x, y, r, b = d["box"]
+        if not (35 <= b-y <= 400 and 60 <= r-x <= 640 and r-x >= .7*(b-y)):
+            continue
+        if any(_overlap_frac(d["box"], k["box"]) > .25 for k in keep):
+            continue
+        if not budget or not paddle_ocr.available("en"):
+            break
+        budget -= 1
+        try:
+            _, word, score = _read_crop(img.crop((max(0,x-8), max(0,y-8),
+                                                min(img.width,r+8), min(img.height,b+8))))
+        except Exception:
+            continue
+        if score >= .94 and _sound_key(word):
+            keep.append(dict(d, confirmed_sound=word))
+    return keep
 
 
 def _sound_key(text):
@@ -1030,10 +1057,28 @@ async def _screen_artwork(img, groups, lang):
     if blocked and len(free) > len(blocked):
         blocked.update(await asyncio.to_thread(_logo_matches, img, free))
     budget = 3
+    dialogue_budget = 2
     for g in free:
         if not budget:
             break
         x, y, r, b = g["box"]
+        old = g.get("text") or ""
+        if (lang == "en" and dialogue_budget and id(g) not in blocked
+                and 24 <= b-y <= 225 and 120 <= r-x <= 850 and r-x >= 1.6*(b-y)
+                and (not old.strip() or re.search(r"[\\|]|\b[a-z][A-Z]\b", old))
+                and paddle_ocr.available("en")):
+            dialogue_budget -= 1
+            try:
+                _, candidate, score = _read_crop(img.crop((max(0,x-8), max(0,y-8),
+                                                          min(img.width,r+8), min(img.height,b+8))))
+            except Exception:
+                candidate, score = "", 0
+            if score >= .87 and len(re.findall(r"[A-Za-z]{2,}", candidate)) >= 4:
+                if _credit(candidate):
+                    blocked.add(id(g))
+                else:
+                    g["text"] = _fix_english(candidate)
+                continue
         if id(g) in blocked or (g.get("text") or "").strip():
             continue
         if not (12 <= b - y <= 240 and 24 <= r - x <= 1600 and
@@ -1128,7 +1173,7 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
         raise RuntimeError("Bubble detector model nahi mila. Installer / SETUP.bat dobara chalao.")
     # GPU (DirectML) par detector, PaddleOCR, manga-ocr ek saath chale to onnxruntime crash: isliye lock mein
     async with _ocr_lock:
-        dets = await asyncio.to_thread(detector.detect, img)
+        dets = await asyncio.to_thread(_detect_with_sounds, img)
         if L == SEAM_CTX or R == SEAM_CTX:
             stitched, dets = await asyncio.to_thread(_expand_seam, page, stitched, dets, prev_raws, next_raws)
             img, L, R, n_prev, n_next = stitched
@@ -1373,6 +1418,7 @@ def _render_page(img, groups, hindi, pre, lang, provider, own_w, own_h, L, R, n_
         result["_editor"] = {
             "review": review,
             "groups": [dict(kind=g["kind"], text=str(g.get("text") or "")[:500],
+                            confirmed_sound=bool(g.get("confirmed_sound")),
                             box=list(map(int, g["box"])), thickness=float(g["thickness"]),
                             bbox=list(map(int, g["bbox"])) if g.get("bbox") else None) for g in groups],
             "lines": hindi, "undo": _b64png(undo), "mask": _b64png(changed.convert("1")),

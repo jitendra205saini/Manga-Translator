@@ -873,6 +873,23 @@ def _derotate_box(box, deg):
     return (int(cx - w / 2), int(cy - h / 2), int(cx + w / 2), int(cy + h / 2))
 
 
+def _fit_sound(tile, w, h):
+    """Fit shaped letters, outlines and accents together within the source box."""
+    from PIL import Image
+    bounds = tile.getbbox()
+    if not bounds or min(w,h) < 2:
+        return None
+    tile = tile.crop(bounds)
+    sx, sy = w/tile.width, h/tile.height
+    # Avoid flattening a word into an unreadable line in extreme boxes.
+    limit = min(1., sx, sy) * 1.95
+    size = (max(1, round(tile.width*min(sx,limit))),
+            max(1, round(tile.height*min(sy,limit))))
+    if tile.size != size:
+        tile = tile.resize(size, Image.Resampling.LANCZOS)
+    return tile
+
+
 def _angled_sound(out, text, box, fg, angle, sigma, tile=None):
     """Rotate the full outline first, then fit visible ink inside the target."""
     from PIL import Image, ImageFilter
@@ -881,18 +898,17 @@ def _angled_sound(out, text, box, fg, angle, sigma, tile=None):
     if min(w, h) < 2:
         return False
     if tile is None:
-        l, t, r, b = _derotate_box(box, angle)
+        l, t, r, b = _derotate_box(box, angle) if angle else box
         tile = Image.new("RGBA", (r - l + 4, b - t + 4))
         if not draw_sfx(ImageDraw.Draw(tile), text, (2, 2, tile.width-2, tile.height-2), fg):
             return False
-    tile = tile.rotate(-angle, resample=Image.Resampling.BICUBIC, expand=True)
+    if angle:
+        tile = tile.rotate(-angle, resample=Image.Resampling.BICUBIC, expand=True)
     if sigma:
         tile = tile.filter(ImageFilter.GaussianBlur(sigma))
-    bounds = tile.getbbox()
-    if not bounds:
+    tile = _fit_sound(tile, w, h)
+    if tile is None:
         return False
-    tile = tile.crop(bounds)
-    tile.thumbnail((w, h), Image.Resampling.LANCZOS)
     at = (x + (w - tile.width)//2, y + (h - tile.height)//2)
     out.paste(tile, at, tile.getchannel("A"))
     return True
@@ -1053,6 +1069,132 @@ def _restore_grain(restored, mask):
             layer[y:y+ny*side, x:x+nx*side] += patches.transpose(0, 2, 1, 3).reshape(ny*side, nx*side)
     delta = layer[step:step+h, step:step+w] * 1.45
     cv2.add(restored, cv2.merge((delta, delta, delta)), dst=restored, mask=mask, dtype=cv2.CV_8U)
+
+
+def _outlined_gradient(patch, text):
+    """Recover tall coloured glyphs enclosed by separate white rims."""
+    from PIL import Image
+    h, w = patch.shape[:2]
+    if min(h,w) < 75 or h*w > 400000:
+        return None
+    white = cv2.inRange(patch, (205,)*3, (255,)*3)
+    closed = cv2.morphologyEx(white, cv2.MORPH_CLOSE, np.ones((5,5), np.uint8))
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(255-closed)
+    ids = [i for i,(x,y,a,b,n) in enumerate(stats) if i and x*y and x+a<w and y+b<h
+           and b>.36*h and n>.014*w*h]
+    if not 3 <= len(ids) <= 12:
+        return None
+    ink = np.isin(labels, ids).astype(np.uint8)
+    x,y,a,b = cv2.boundingRect(ink)
+    if a < .63*w or not .10 < ink.mean() < .45:
+        return None
+    core = cv2.erode(ink, None, iterations=2)
+    colors = [np.median(patch[(core>0) & (labels==i)], axis=0) for i in ids
+              if np.count_nonzero((core>0) & (labels==i)) > 25]
+    if len(colors)!=len(ids) or np.median(np.ptp(colors,axis=1))<45:
+        return None
+    centers = stats[ids,0]+stats[ids,2]/2
+    order = np.argsort(centers)
+    palette = np.stack([np.interp(np.linspace(0,w,256),centers[order],c[order])
+                        for c in np.array(colors).T],axis=1).astype(np.uint8)
+    alpha = Image.new("L",(a,b))
+    if not _typeset(ImageDraw.Draw(alpha),text,None,0,0,a,b,255,0,b,sfx=True,weight=b"ExtraBold"):
+        return None
+    bounds = alpha.getbbox()
+    if not bounds:
+        return None
+    l,t,r,bt = bounds
+    # Warp the shaped run as a unit so vowel marks stay attached.
+    span = np.ptp(centers)
+    if span < .35*a:
+        return None
+    mid = stats[ids,1] + stats[ids,3]/2
+    slope = np.polyfit(centers, mid, 1)[0]
+    rise = float(np.clip(slope*span, -.38*b, .38*b))
+    height = min(b-abs(rise), 1.95*(bt-t))
+    start = y + (b-height-rise)/2
+    scale = a/(r-l)
+    matrix = np.float32([[scale,0,x-l*scale],
+                         [rise/(r-l),height/(bt-t),start-l*rise/(r-l)-t*height/(bt-t)]])
+    warped = cv2.warpAffine(np.asarray(alpha),matrix,(w,h),flags=cv2.INTER_CUBIC)
+    layer = Image.new("RGBA",(w,h),"white")
+    stroke = min(6, max(2, round(height*.03)), x, y, w-x-a, h-y-b)
+    if stroke < 1:
+        return None
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*stroke+1,)*2)
+    layer.putalpha(Image.fromarray(cv2.dilate(warped,kernel)))
+    layer.paste(Image.fromarray(palette[None]).resize((w,h)),(0,0),Image.fromarray(warped))
+    mask = cv2.dilate(ink,np.ones((23,23),np.uint8))
+    if mask.mean() > .65:
+        return None
+    small = cv2.resize(patch,(w//3,h//3),interpolation=cv2.INTER_AREA)
+    holes = cv2.resize(mask,small.shape[1::-1],interpolation=cv2.INTER_NEAREST)
+    holes = cv2.morphologyEx(holes,cv2.MORPH_CLOSE,np.ones((11,11),np.uint8))
+    fill = cv2.inpaint(small,holes,3,cv2.INPAINT_NS)
+    blend = cv2.resize(holes*255,(w,h))
+    blend = cv2.GaussianBlur(blend,(0,0),4)
+    base = Image.composite(Image.fromarray(cv2.resize(fill,(w,h))),
+                           Image.fromarray(patch),Image.fromarray(blend))
+    base.paste(layer,(0,0),layer)
+    return base
+
+
+def _stroke_angle(patch, cleaned, fallback):
+    # Use the centres of several strokes so one tall glyph cannot set the tilt.
+    gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
+    ink = (gray < 65) & (cv2.absdiff(gray, cv2.cvtColor(cleaned, cv2.COLOR_RGB2GRAY)) > 35)
+    points = []
+    for i, strip in enumerate(np.array_split(ink, 8, axis=1)):
+        ys = np.nonzero(strip)[0]
+        if len(ys) >= 15:
+            points.append(((i+.5)*gray.shape[1]/8, np.median(ys)))
+    if len(points) < 5:
+        return fallback
+    x, y = np.array(points).T
+    slope, intercept = np.polyfit(x, y, 1)
+    angle = round(np.degrees(np.arctan(slope)))
+    if abs(angle) <= 42 and np.median(abs(y - slope*x - intercept)) < .09*gray.shape[0]:
+        return angle if abs(angle) >= 4 else 0
+    return fallback
+
+
+def _outlined_sound(patch, cleaned):
+    """Remove leftover white stroke only around erased dark lettering."""
+    h, w = patch.shape[:2]
+    if min(h, w) < 36 or h*w > 500000:
+        return None
+    gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
+    light = cv2.inRange(patch, (215,)*3, (255,)*3)
+    ink = (gray < 65) & (cv2.absdiff(gray, cv2.cvtColor(cleaned, cv2.COLOR_RGB2GRAY)) > 35)
+    near = cv2.dilate(light, np.ones((13,13), np.uint8))
+    seed = (ink & (near > 0)).astype(np.uint8)
+    if not .025 < seed.mean() < .4:
+        return None
+    # Letter outlines can touch the white page gutter. Limit growth by
+    # distance from erased ink instead of following the connected gutter.
+    rim = (light > 0) & (cv2.dilate(seed, np.ones((15,15), np.uint8)) > 0)
+    if (rim & (cleaned.min(axis=2) > 210)).mean() < .018:
+        return None
+    holes = cv2.dilate((rim | (seed > 0)).astype(np.uint8), np.ones((5,5), np.uint8))
+    if holes.mean() > .54:
+        return None
+    # A panel rule crossing the lettering must not bleed into the gutter.
+    ends = np.vstack((gray[:6], gray[-6:]))
+    rules = np.flatnonzero(ends.max(axis=0) < 55)
+    for x in rules:
+        if x < 10 or x >= w//2 or ends[:, :x-1].min() < 225:
+            continue
+        stop = x
+        while stop < w and stop in rules:
+            stop += 1
+        if stop-x > 7 or not holes[:, x].any():
+            continue
+        repaired = cleaned.copy()
+        template = np.median(np.concatenate((patch[:6,:stop], patch[-6:,:stop])), axis=0)
+        repaired[:, :stop] = np.where(holes[:, :stop, None] > 0, template, patch[:, :stop])
+        repaired[:, stop:] = cv2.inpaint(cleaned[:, stop:], holes[:, stop:], 3, cv2.INPAINT_NS)
+        return repaired
+    return cv2.inpaint(cleaned, holes, 3, cv2.INPAINT_NS)
 
 
 def _sound_residue(patch, cleaned):
@@ -1463,18 +1605,31 @@ def render_ml(img, groups, texts, pre=None, review=None):
         if not text:
             continue
         sigma = text_blur(orig, ebox)
+        # Erase padding is background, not extra space for lettering.
+        sound_box = (max(tb[0], ebox[0]), max(tb[1], ebox[1]),
+                     min(tb[2], ebox[2]), min(tb[3], ebox[3]))
+        if min(sound_box[2]-sound_box[0], sound_box[3]-sound_box[1]) < 12:
+            sound_box = ebox
+        if sfx and kind == "box" and not sigma:
+            x0,y0,x1,y1 = ebox
+            tile = _outlined_gradient(orig[y0:y1,x0:x1], text)
+            if tile is not None:
+                out.paste(tile, ebox)
+                continue
         if sfx and kind == "box" and not sigma:
             x0, y0, x1, y1 = ebox
+            outline = _outlined_sound(orig[y0:y1, x0:x1], arr[y0:y1, x0:x1])
+            if outline is not None:
+                angle = _stroke_angle(orig[y0:y1, x0:x1], arr[y0:y1, x0:x1], angle)
+                changed = np.any(outline != arr[y0:y1, x0:x1], axis=2)
+                out.paste(Image.fromarray(outline), ebox, Image.fromarray(changed))
             tile = _colored_sound(orig[y0:y1, x0:x1], text, angle, arr[y0:y1, x0:x1])
             if tile is not None:
                 repair = _sound_residue(orig[y0:y1, x0:x1], arr[y0:y1, x0:x1])
                 if repair is not None:
                     changed = np.any(repair != arr[y0:y1, x0:x1], axis=2)
                     out.paste(Image.fromarray(repair), ebox, Image.fromarray(changed))
-                if not angle:
-                    out.paste(tile, ebox, tile)
-                    continue
-                if _angled_sound(out, text, ebox, None, angle, sigma, tile):
+                if _angled_sound(out, text, sound_box, None, angle, sigma, tile):
                     continue
         fg = _pick_fg(orig, ebox, bg)
         if not sfx and not rows and fg == (255, 255, 255) and max(bg) <= 45:
@@ -1496,10 +1651,10 @@ def render_ml(img, groups, texts, pre=None, review=None):
         elif rows:
             fgc = [(f, c if abs(luminance(c) - luminance(bg)) >= 60 else fg) for f, c in rows]
         # dhundhla ya tircha original: Hindi alag layer par likho, phir dhundhla / ghuma ke chipkao
-        if sfx and angle and kind != "mask":
+        if sfx and kind == "box":
             token = _style.set(style)
             try:
-                if not _angled_sound(out, text, ebox, fg, angle, sigma):
+                if not _angled_sound(out, text, sound_box, fg, angle, sigma):
                     out.paste(img.crop(ebox), ebox)
             finally:
                 _style.reset(token)

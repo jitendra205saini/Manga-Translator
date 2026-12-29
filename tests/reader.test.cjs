@@ -24,6 +24,7 @@ function reader(send, probe = () => ({cached:false})) {
   const code = fs.readFileSync("extension/content.js", "utf8").replace(/\}\)\(\);\s*$/, `
     on = true; badge = report; canvasBase64 = () => "png"; stack = (img,dir) => img.stack?.[dir] || [];
     window.scan = scan;
+    window.runEdgeWhileBusy = () => { active++; try { checkEdges(); } finally { active--; } };
     const prefetch = prefetchNext;
     prefetchNext = () => { window.next = true; }; window.api = { prefetch, readingScroll, lookAhead, addSpills, spills, originals, enqueue, stop, empty, saveChapter, library, composing, needsEdges, doc:document };
   })();`);
@@ -39,6 +40,20 @@ function reader(send, probe = () => ({cached:false})) {
   return { ...ctx.window.api, scan:ctx.window.scan, ctx, timers, badges, shown, image };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test("a late neighbour triggers seam repair during chapter translation", async () => {
+  const calls = [];
+  const r = reader(msg => { calls.push(msg); return {image:"joined"}; });
+  const a = r.image(1), b = r.image(2);
+  a.stack = {1:[{img:b, src:b.src}]};
+  r.originals.set(a, {url:a.src, missing:["next"], lazyAttrs:{}});
+  r.ctx.window.runEdgeWhileBusy();
+  r.ctx.window.runEdgeWhileBusy();
+  await tick();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].next[0].src, b.src);
+  assert.equal(a.src, "data:image/png;base64,joined");
+});
 
 test("MangaFire discovers unmounted pages without moving the reader and keeps translated layers", async () => {
   const calls = [];

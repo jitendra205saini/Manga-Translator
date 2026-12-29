@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.15.2-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.15.3-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -41,6 +41,8 @@ These matching crops show two cries of pain and an action label outside a bubble
 **Watermark check in the source.** On the [saved webtoon strip](docs/webtoon-en.jpg), the old output put “धड़ाम!” over a site logo below the ship. The new filter excluded that logo before translation and kept all eight detected speech groups. The [saved output](docs/webtoon-hi.jpg) shows the original failure. See [how the check works](docs/ARCHITECTURE.md#sound-effects-and-site-credits).
 
 ### 2. One bubble cut across two images
+
+**v2.15.3** — Hindi sound effects stretch to fit the source lettering. Selected low-confidence sounds and unclear English captions get a limited OCR retry. Split bubbles can retry while other pages are loading.
 
 **v2.15.2** — If the local server disconnects, an open reader tab pauses its queue and checks for recovery every 2–10 seconds. It resumes unfinished pages through normal cache checks. Keep the tab open and translation enabled.
 
@@ -275,6 +277,7 @@ The credits above identify models and adapted code. The projects below informed 
 
 | Project | What we studied | Where it matters here |
 |---|---|---|
+| [Warp.js](https://github.com/benjamminf/warpjs) | Transforming lettering with geometry | Our OpenCV renderer stretches a shaped Hindi sound effect as one unit using the slope of the original lettering. |
 | [Manga Image Translator](https://github.com/zyddnys/manga-image-translator) | OCR thresholds and glossaries | Compare uncertain readings and keep character names consistent. A user-editable glossary is planned. |
 | [BallonsTranslator](https://github.com/dmMaze/BallonsTranslator) | Editing individual text regions and styling | Reference for a future correction tool with undo. |
 | [Koharu](https://github.com/koharu-rs/koharu) | Separate detection of sound effects and glyph masks | Evaluate missed effects and protect nearby artwork. |

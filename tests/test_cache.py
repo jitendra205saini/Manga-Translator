@@ -237,6 +237,24 @@ class SeamTests(unittest.TestCase):
 
 
 class CacheTests(unittest.IsolatedAsyncioTestCase):
+    async def test_weak_art_requires_confirmed_sound(self):
+        page = Image.new("RGB", (500, 500))
+        candidates = [dict(label="text_free", box=(10,y,170,y+70), score=.19)
+                      for y in [10,120,230]]
+        with patch.object(tr.detector, "detect", return_value=candidates), \
+             patch.object(tr.paddle_ocr, "available", return_value=True), \
+             patch.object(tr, "_read_crop", side_effect=[([], "Ding", .99), ([], "DRIP", .6)]) as read:
+            hits = tr._detect_with_sounds(page)
+            self.assertEqual([d["confirmed_sound"] for d in hits], ["Ding"])
+            self.assertEqual(read.call_count, 2)
+
+    async def test_retry_garbled_art_dialogue(self):
+        g = dict(kind="free", box=(5,5,300,100), text="Ehat iS | here")
+        with patch.object(tr.paddle_ocr, "available", return_value=True), \
+             patch.object(tr, "_read_crop", return_value=([], "And that is how I got here", .90)):
+            await tr._screen_artwork(Image.new("RGB", (320,120)), [g], "en")
+        self.assertIn("that is how", g["text"])
+
     async def test_aliases_share_one_disk_read_and_one_image_budget(self):
         page = {"image": "123456", "spill": [{"patch": "abc"}], "_editor": {"lines": []}}
         self.assertTrue(tr._disk_put("p_common", page))
