@@ -38,6 +38,10 @@ Pehle do examples mein dard ki awaaz hai. Teesre mein HUG bubble ke bahar likha 
 | [![UGH AH....](docs/sfx-cry-in.png)](docs/sfx-cry-in.png) | [![आह!](docs/sfx-cry-out.png)](docs/sfx-cry-out.png) |
 | [![HUG](docs/sfx-hug-in.png)](docs/sfx-hug-in.png) | [![कसकर गले लगाना](docs/sfx-hug-out.png)](docs/sfx-hug-out.png) |
 
+**DING → टिंग!** Hindi lettering mein original ka jhukaav, blue-to-red gradient aur white outline dekho.
+
+![टिंग!](docs/sfx-ding-hi.png)
+
 **Development code mein watermark check.** [Saved webtoon strip](docs/webtoon-en.jpg) mein ship ke neeche site ke logo par galti se “धड़ाम!” likh gaya tha. Naye filter ne logo ko translation se bahar rakha aur saare 8 detected dialogue groups bachaye. [Purane output](docs/webtoon-hi.jpg) mein galti dekh sakte ho. [Filter kaise kaam karta hai](docs/ARCHITECTURE.md#sound-effects-and-site-credits).
 
 ### 2. Aadha bubble ek image mein, aadha agli mein
