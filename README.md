@@ -284,6 +284,7 @@ The credits above identify models and adapted code. The projects below informed 
 | Project | What we studied | Where it matters here |
 |---|---|---|
 | [Warp.js](https://github.com/benjamminf/warpjs) | Transforming lettering with geometry | Our OpenCV renderer stretches a shaped Hindi sound effect as one unit using the slope of the original lettering. |
+| [SynthTIGER CurveLayout](https://github.com/clovaai/synthtiger/blob/master/synthtiger/components/layout/curve_layout.py) | Placing letters along a parabola | In a local DING preview we fitted a curve to the original letters and bent the whole Hindi word to keep vowel marks attached. Experimental only. |
 | [Manga Image Translator](https://github.com/zyddnys/manga-image-translator) | OCR thresholds and glossaries | Compare uncertain readings and keep character names consistent. A user-editable glossary is planned. |
 | [BallonsTranslator](https://github.com/dmMaze/BallonsTranslator) | Editing individual text regions and styling | Reference for a future correction tool with undo. |
 | [Koharu](https://github.com/koharu-rs/koharu) | Separate detection of sound effects and glyph masks | Evaluate missed effects and protect nearby artwork. |
