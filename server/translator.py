@@ -930,6 +930,9 @@ def _expand_seam(page, stitched, dets, prev_raws, next_raws):
 
 
 _SOUNDS = {"TAK": "टक!", "TAT": "टप!", "HALT": "रुक!", "SWISH": "स्विश!",
+           "FWOOSH": "फूँऽ!", "FWISH": "स्विश!",
+           "CLACK": "खटाक!", "THUNK": "धप्प!", "KLANG": "टनन्!", "SLAM": "धड़ाम!",
+           "TAP": "टप!", "THWUMP": "धप्प!", "CRACK": "कड़ाक!", "RUMBLE": "गड़गड़!",
            "CRASH": "धड़ाम!", "AAHRUUHAAA": "आऽऽहूँऽऽ!",
            "DRIP": "टप!", "CLICK": "क्लिक!", "STRUGGLE": "छटपट!",
            "BOOM": "धड़ाम!", "BANG": "धाँय!", "THUD": "धप्प!", "WHAM": "धड़ाम!",
@@ -947,10 +950,11 @@ def _sound_beats(text):
         return ()
     if re.fullmatch(r"A{2,}H+R+U{2,}[\s-]*H+A{2,}H?", word):
         return ("AAHRUUHAAA",)
-    if re.fullmatch(r"(?:TAT){2,4}", word):
-        return ("TAT",)*(len(word)//3)
     if re.fullmatch(r"[A-Z](?:[\s-]+[A-Z]){2,15}", word):
         word = re.sub(r"[\s-]", "", word)
+    repeat = re.fullmatch(r"([A-Z]{3,16}?)\1{1,3}", word)
+    if repeat and repeat[1] in _SOUNDS:
+        return (repeat[1],) * (len(word) // len(repeat[1]))
     parts = re.split(r"[\s!.,…–—-]+", word)
     if len(parts) > 4:
         return ()
@@ -986,7 +990,7 @@ def _detect_with_sounds(img):
         if d["label"] != "text_free" or d.get("score", 1) >= .3:
             continue
         x, y, r, b = d["box"]
-        if not (35 <= b-y <= 400 and 60 <= r-x <= 640 and r-x >= .7*(b-y)):
+        if not _sound_shape(r-x, b-y):
             continue
         if any(_overlap_frac(d["box"], k["box"]) > .25 for k in keep):
             continue
@@ -1000,11 +1004,24 @@ def _detect_with_sounds(img):
             continue
         if score >= .94 and _sound_key(word):
             keep.append(dict(d, confirmed_sound=word))
-        elif score < .8:
+        elif not _credit(word) and (score < .8 or _sound_key(word) or _noisy_sound(word)):
             sound = _retry_sound(img.crop((x,y,r,b)))
             if sound:
                 keep.append(dict(d, confirmed_sound=sound))
     return keep
+
+
+def _sound_shape(w, h):
+    return 24 <= h <= 640 and 32 <= w <= 700 and .2 <= w/h <= 5
+
+
+def _noisy_sound(text):
+    # Only retry isolated uppercase fragments resembling known effects.
+    token = text.strip().rstrip("!.…")
+    if not re.fullmatch(r"[A-Z0-9|]{3,16}", token) or _sound_key(token):
+        return False
+    return any(len(key) == len(token) and sum(a != b for a,b in zip(key, token)) == 1
+               for key in _SOUNDS)
 
 
 def _sound_key(text):
@@ -1106,16 +1123,18 @@ async def _screen_artwork(img, groups, lang):
                 else:
                     g["text"] = _fix_english(candidate)
                 continue
-        if id(g) in blocked or (g.get("text") or "").strip():
+        if id(g) in blocked or (old.strip() and not _noisy_sound(old)):
             continue
-        if (lang == "en" and sound_budget and 24 <= b-y <= 480 and 32 <= r-x <= 700
-                and .55 <= (r-x)/(b-y) <= 3 and paddle_ocr.available("en")):
+        if (lang == "en" and sound_budget and _sound_shape(r-x, b-y)
+                and paddle_ocr.available("en")):
             sound_budget -= 1
             sound = await asyncio.to_thread(_retry_sound, img.crop((x,y,r,b)))
             if sound:
                 g.update(text=sound, confirmed_sound=True)
                 budget -= 1
                 continue
+        if old.strip():
+            continue
         if not (12 <= b - y <= 240 and 24 <= r - x <= 1600 and
                 r - x >= (0.75 if lang == "en" else 2) * (b - y)):
             continue

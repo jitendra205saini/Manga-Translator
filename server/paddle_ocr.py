@@ -162,7 +162,13 @@ def english_sound_reads(crop):
     arr = cv2.cvtColor(np.asarray(crop.convert("RGB")), cv2.COLOR_RGB2BGR)
     h, w = arr.shape[:2]
     variants = [arr]
+    if h > 1.25*w:
+        for direction in (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE):
+            side = cv2.rotate(arr, direction)
+            variants.extend([side, cv2.resize(side, (h, round(w*1.3)))])
     for slope in (-.55, -.28, 0, .28, .55):
+        if slope == 0 and w >= 2*h:
+            continue  # Do not count an identical image as two votes.
         transform = np.float32([[1, 0, 0], [-slope, 1, slope*w/2]])
         flat = cv2.warpAffine(arr, transform, (w,h), borderMode=cv2.BORDER_REPLICATE)
         variants.append(cv2.resize(flat, (max(w,2*h),h)))

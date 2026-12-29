@@ -249,6 +249,19 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             reads.return_value = [("CRASH", .99), ("CRASH", .55)]
             self.assertEqual(tr._retry_sound(None), "")
 
+    async def test_vertical_noisy_sound(self):
+        page = Image.new("RGB", (500, 500))
+        group = dict(kind="free", text="SW0OSH", box=(10,10,90,370))
+        speech = dict(group, speech=True)
+        with patch.object(tr.paddle_ocr, "available", return_value=True), patch.object(
+                tr, "_retry_sound", return_value="SWOOSH") as retry:
+            await tr._screen_artwork(page, [speech, group], "en")
+            retry.assert_called_once()
+            self.assertEqual(group["text"], "SWOOSH")
+            self.assertEqual(speech["text"], "SW0OSH")
+            self.assertEqual(tr._sound_beats("TAKTAK"), ("TAK", "TAK"))
+            self.assertFalse(tr._sound_beats("TALK TALK"))
+
     async def test_weak_art_requires_confirmed_sound(self):
         page = Image.new("RGB", (500, 500))
         candidates = [dict(label="text_free", box=(10,y,170,y+70), score=.19)
