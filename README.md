@@ -40,7 +40,9 @@ These matching crops show two cries of pain and an action label outside a bubble
 
 **DING → टिंग!** The Hindi lettering follows the original tilt, blue-to-red gradient and white outline.
 
-![टिंग!](docs/sfx-ding-hi.png)
+| Original · DING | Hindi · टिंग! |
+|:---:|:---:|
+| [![DING](docs/sfx-ding-en.png)](docs/sfx-ding-en.png) | [![टिंग!](docs/sfx-ding-hi.png)](docs/sfx-ding-hi.png) |
 
 **Watermark check in the source.** On the [saved webtoon strip](docs/webtoon-en.jpg), the old output put “धड़ाम!” over a site logo below the ship. The new filter excluded that logo before translation and kept all eight detected speech groups. The [saved output](docs/webtoon-hi.jpg) shows the original failure. See [how the check works](docs/ARCHITECTURE.md#sound-effects-and-site-credits).
 

@@ -40,7 +40,9 @@ Pehle do examples mein dard ki awaaz hai. Teesre mein HUG bubble ke bahar likha 
 
 **DING → टिंग!** Hindi lettering mein original ka jhukaav, blue-to-red gradient aur white outline dekho.
 
-![टिंग!](docs/sfx-ding-hi.png)
+| Original · DING | Hindi · टिंग! |
+|:---:|:---:|
+| [![DING](docs/sfx-ding-en.png)](docs/sfx-ding-en.png) | [![टिंग!](docs/sfx-ding-hi.png)](docs/sfx-ding-hi.png) |
 
 **Development code mein watermark check.** [Saved webtoon strip](docs/webtoon-en.jpg) mein ship ke neeche site ke logo par galti se “धड़ाम!” likh gaya tha. Naye filter ne logo ko translation se bahar rakha aur saare 8 detected dialogue groups bachaye. [Purane output](docs/webtoon-hi.jpg) mein galti dekh sakte ho. [Filter kaise kaam karta hai](docs/ARCHITECTURE.md#sound-effects-and-site-credits).
 
