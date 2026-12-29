@@ -13,6 +13,29 @@ from PIL import Image, ImageDraw
 
 
 class Rendering(unittest.TestCase):
+    def test_curved_monochrome_sound_and_transparency(self):
+        clean = np.full((120,240,3), 255, np.uint8)
+        source = clean.copy()
+        for x,y in zip((10,60,110,160,210),(40,10,0,10,40)):
+            source[y:y+75,x:x+20] = 0
+        box = (0,0,240,120)
+        curves = r._erased_envelope(source,clean,box)
+        self.assertIsNotNone(curves)
+        self.assertGreater(curves[0,0]-curves[120,0],30)
+        tile = Image.new("RGBA",(200,90),(10,20,30,255))
+        out = Image.fromarray(clean)
+        self.assertTrue(r._angled_sound(out,"!",box,None,12,0,tile,curves))
+        self.assertEqual(out.getpixel((10,5)),(255,255,255))
+        self.assertEqual(out.getpixel((120,5)),(10,20,30))
+
+    def test_sound_envelope_fallback_and_taper(self):
+        x = [12,65,130,184]
+        self.assertIsNone(r._sound_envelope(x,[0,5,10,15],[70]*4,200,90))
+        self.assertIsNone(r._sound_envelope(x,[0,60,0,60],[70]*4,200,130))
+        self.assertIsNone(r._sound_envelope(x[:3],[0]*3,[70]*3,200,90))
+        curves = r._sound_envelope(x,[0]*4,[55,65,75,85],200,90)
+        self.assertGreater(curves[-1,1]-curves[0,1],20)
+
     def test_fit_whole_sound_and_limit_distortion(self):
         tile = Image.new("RGBA", (120, 80))
         ImageDraw.Draw(tile).rectangle((10, 15, 109, 64), fill="red")

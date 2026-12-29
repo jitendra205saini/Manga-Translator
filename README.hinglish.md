@@ -284,7 +284,8 @@ Upar un models aur code ka credit hai jo project mein use hue hain. Neeche resea
 | Project | Kya dekha | Hamare project mein iska use |
 |---|---|---|
 | [Warp.js](https://github.com/benjamminf/warpjs) | Text ki shape badalne ka idea | OpenCV renderer original SFX ka jhukaav dekhkar poore Hindi word ko matraon ke saath stretch karta hai. |
-| [SynthTIGER CurveLayout](https://github.com/clovaai/synthtiger/blob/master/synthtiger/components/layout/curve_layout.py) | Letters ko curve par rakhna | Local DING preview mein original letters se curve nikala aur matraon ke saath poore Hindi word ko moda. Abhi sirf experiment hai. |
+| [SynthTIGER CurveLayout](https://github.com/clovaai/synthtiger/blob/master/synthtiger/components/layout/curve_layout.py) | Curved lettering | Renderer poore Hindi word ko ek saath modta hai taaki matraen letters ke saath rahen. |
+| [ABCNet BezierAlign](https://github.com/aim-uofa/AdelaiDet/blob/master/adet/layers/bezier_align.py) | Do curves ke beech text fit karna | OpenCV se 4–12 alag letter shapes ke upar aur neeche ke curves estimate hote hain. Shape clear na ho toh pehle wala stretch aur tilt rehta hai. Extra model ki zaroorat nahi hai. |
 | [Manga Image Translator](https://github.com/zyddnys/manga-image-translator) | OCR thresholds aur glossary | Doubtful readings compare karna aur naam consistent rakhna. Custom glossary abhi planned hai. |
 | [BallonsTranslator](https://github.com/dmMaze/BallonsTranslator) | Ek bubble ka text aur style edit karna | Aage correction aur undo feature ke liye reference. |
 | [Koharu](https://github.com/koharu-rs/koharu) | SFX alag detect karna aur aksharon ka mask banana | Missed SFX aur aas-paas ki artwork bachane ke liye research. |

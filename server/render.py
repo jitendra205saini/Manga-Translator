@@ -890,7 +890,7 @@ def _fit_sound(tile, w, h):
     return tile
 
 
-def _angled_sound(out, text, box, fg, angle, sigma, tile=None):
+def _angled_sound(out, text, box, fg, angle, sigma, tile=None, curves=None):
     """Rotate the full outline first, then fit visible ink inside the target."""
     from PIL import Image, ImageFilter
     x, y, right, bottom = box
@@ -902,7 +902,12 @@ def _angled_sound(out, text, box, fg, angle, sigma, tile=None):
         tile = Image.new("RGBA", (r - l + 4, b - t + 4))
         if not draw_sfx(ImageDraw.Draw(tile), text, (2, 2, tile.width-2, tile.height-2), fg):
             return False
-    if angle:
+    bounds = tile.getbbox()
+    if curves is not None and bounds and max(w/(bounds[2]-bounds[0]), h/(bounds[3]-bounds[1])) <= 1.95:
+        # Premultiply to avoid dark halos where the outline meets transparency.
+        pixels = _warp_sound(tile.convert("RGBa"), bounds, curves)
+        tile = Image.fromarray(pixels, "RGBa").convert("RGBA")
+    elif angle:
         tile = tile.rotate(-angle, resample=Image.Resampling.BICUBIC, expand=True)
     if sigma:
         tile = tile.filter(ImageFilter.GaussianBlur(sigma))
@@ -1071,6 +1076,67 @@ def _restore_grain(restored, mask):
     cv2.add(restored, cv2.merge((delta, delta, delta)), dst=restored, mask=mask, dtype=cv2.CV_8U)
 
 
+def _erased_envelope(original, cleaned, box):
+    x,y,r,b = box
+    w,h = r-x,b-y
+    if w < 64 or h < 32 or w*h > 400000:
+        return None
+    delta = cv2.absdiff(original[y:b,x:r], cleaned[y:b,x:r])
+    mask = (delta.max(axis=2) >= 65).astype(np.uint8)
+    stats = cv2.connectedComponentsWithStats(mask)[2][1:]
+    glyphs = stats[(stats[:,3] >= .32*h) & (stats[:,4] >= .005*w*h)]
+    if not 4 <= len(glyphs) <= 12:
+        return None
+    return _sound_envelope(glyphs[:,0]+glyphs[:,2]/2, glyphs[:,1], glyphs[:,3], w, h)
+
+
+def _sound_envelope(centers, tops, heights, width, height):
+    """Fit two quadratic boundaries from a single row of distinct glyphs."""
+    if len(centers) < 4 or width < 32 or height < 24:
+        return None
+    order = np.argsort(centers)
+    xs = np.asarray(centers, dtype=float)[order]
+    if np.ptp(xs) < .45 * width or np.min(np.diff(xs)) < .035 * width:
+        return None
+    u = (xs-xs[0]) / np.ptp(xs)
+    if np.max(np.diff(u)) > .55:
+        return None
+    top = np.asarray(tops, dtype=float)[order]
+    sizes = np.asarray(heights, dtype=float)[order]
+    if sizes.min() < .55 * sizes.max():
+        return None
+    edges = np.column_stack((top, top+sizes))
+    # Quadratic Bezier basis. Limit curvature and reject inconsistent rows.
+    def basis(v):
+        return np.column_stack(((1-v)**2, 2*v*(1-v), v**2))
+    design = basis(u)
+    controls = np.linalg.lstsq(design, edges, rcond=None)[0]
+    if np.max(abs(design @ controls-edges)) > height*.09:
+        return None
+    bend = controls[1] - (controls[0]+controls[2])/2
+    taper = np.ptp(controls[[0,2],1]-controls[[0,2],0])
+    if max(np.max(abs(bend))/2, taper) < max(2, height*.018):
+        return None
+    # The middle control contributes half its displacement at the midpoint.
+    controls[1] += np.clip(bend, -.60*height, .60*height)-bend
+    curves = basis(np.linspace(0,1,width)) @ controls
+    if np.min(curves[:,1]-curves[:,0]) < .4*height:
+        return None
+    return ((curves-curves.min())*((height-1)/np.ptp(curves))).astype(np.float32)
+
+
+def _warp_sound(alpha, bounds, curves):
+    """Map the entire shaped word, including vowel marks, between the edges."""
+    l,t,r,b = bounds
+    h = int(round(float(curves.max())))+1
+    w = len(curves)
+    x = np.linspace(l,r-1,w,dtype=np.float32)
+    y = np.arange(h,dtype=np.float32)[:,None]
+    v = (y-curves[:,0])/(curves[:,1]-curves[:,0])
+    return cv2.remap(np.asarray(alpha), np.broadcast_to(x,(h,w)).copy(),
+                     t+v*(b-t-1), cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT)
+
+
 def _outlined_gradient(patch, text):
     """Recover tall coloured glyphs enclosed by separate white rims."""
     from PIL import Image
@@ -1116,7 +1182,12 @@ def _outlined_gradient(patch, text):
     scale = a/(r-l)
     matrix = np.float32([[scale,0,x-l*scale],
                          [rise/(r-l),height/(bt-t),start-l*rise/(r-l)-t*height/(bt-t)]])
-    warped = cv2.warpAffine(np.asarray(alpha),matrix,(w,h),flags=cv2.INTER_CUBIC)
+    curves = _sound_envelope(centers, stats[ids,1], stats[ids,3], a, b)
+    if curves is None or np.max(curves[:,1]-curves[:,0]) > 1.95*(bt-t):
+        warped = cv2.warpAffine(np.asarray(alpha),matrix,(w,h),flags=cv2.INTER_CUBIC)
+    else:
+        warped = np.zeros((h,w), np.uint8)
+        warped[y:y+b,x:x+a] = _warp_sound(alpha, bounds, curves)
     layer = Image.new("RGBA",(w,h),"white")
     stroke = min(6, max(2, round(height*.03)), x, y, w-x-a, h-y-b)
     if stroke < 1:
@@ -1623,13 +1694,14 @@ def render_ml(img, groups, texts, pre=None, review=None):
                 angle = _stroke_angle(orig[y0:y1, x0:x1], arr[y0:y1, x0:x1], angle)
                 changed = np.any(outline != arr[y0:y1, x0:x1], axis=2)
                 out.paste(Image.fromarray(outline), ebox, Image.fromarray(changed))
+            curves = _erased_envelope(orig, arr, sound_box)
             tile = _colored_sound(orig[y0:y1, x0:x1], text, angle, arr[y0:y1, x0:x1])
             if tile is not None:
                 repair = _sound_residue(orig[y0:y1, x0:x1], arr[y0:y1, x0:x1])
                 if repair is not None:
                     changed = np.any(repair != arr[y0:y1, x0:x1], axis=2)
                     out.paste(Image.fromarray(repair), ebox, Image.fromarray(changed))
-                if _angled_sound(out, text, sound_box, None, angle, sigma, tile):
+                if _angled_sound(out, text, sound_box, None, angle, sigma, tile, curves):
                     continue
         fg = _pick_fg(orig, ebox, bg)
         if not sfx and not rows and fg == (255, 255, 255) and max(bg) <= 45:
@@ -1654,7 +1726,8 @@ def render_ml(img, groups, texts, pre=None, review=None):
         if sfx and kind == "box":
             token = _style.set(style)
             try:
-                if not _angled_sound(out, text, sound_box, fg, angle, sigma):
+                if not _angled_sound(out, text, sound_box, fg, angle, sigma,
+                                     curves=None if sigma else curves):
                     out.paste(img.crop(ebox), ebox)
             finally:
                 _style.reset(token)
