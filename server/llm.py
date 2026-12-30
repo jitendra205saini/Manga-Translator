@@ -301,6 +301,58 @@ def fix_names(text, key, style="normal", protected_terms=()):
                    else c for c in result)
 
 
+def _spoken_english(group, line, names, previous=""):
+    """Conservative repairs for standalone spoken turns, after provider retries."""
+    if group.get("kind") != "bubble" or SFX_MARK in line:
+        return line
+    source = (group.get("text") or "").strip()
+    spoken = strip_marks(line)
+    if not spoken.strip():
+        reaction = re.fullmatch(r"(ah|uh)([.!?…]+)", source, re.I)
+        if not reaction:
+            return line
+        end = reaction[2]
+        if set(end) <= {".", "…"}:
+            end = "।" if end == "." else "…"
+        return ("आह" if reaction[1].lower() == "ah" else "अं") + end
+    if (re.fullmatch(r"very well[.!…]*", source, re.I)
+            and previous and not re.search(r"\bhow\b|[?？]", previous, re.I)
+            and spoken.rstrip(" ।.!…") == "बहुत अच्छी तरह से"):
+        return line.replace("बहुत अच्छी तरह से", "ठीक है")
+    # Only reconcile vowel variation in an explicitly named character.
+    # Never infer a speaker, or overwrite a different known name.
+    if not names:
+        return line
+    def sound_key(word):
+        # A vowel break may be written as a separate vowel or a glide.
+        word = re.sub("िय(?=[नलर])", "", word)
+        return re.sub("[ािीुूेैोौ]|(?<=[ेिी])ओ", "", word)
+
+    known = {word for hi in names.values() for word in hi.split()}
+    tokens = {word.replace("oo", "u") for word in re.findall(r"\b[a-z]{5,}\b", source.lower())}
+    if not tokens:
+        return line
+    variants = {}
+    for name, hi in names.items():
+        parts = _norm_name(name).split()
+        if not parts or len(parts) != len(hi.split()):
+            continue
+        token = parts[0]
+        canonical = hi.split()[0]
+        if token.replace("oo", "u") not in tokens:
+            continue
+        stem = sound_key(canonical)
+        if len(canonical) >= 5 and len(stem) >= 3:
+            variants.setdefault(stem, set()).add(canonical)
+    if not variants:
+        return line
+    def align(match):
+        word = match[0]
+        choices = variants.get(sound_key(word), ()) if len(word) >= 5 else ()
+        return next(iter(choices)) if len(choices) == 1 and word not in known else word
+    return re.sub(r"[ऀ-ॣ०-ॿ]+", align, line)
+
+
 def _ocr_junk(t):
     try:
         from backup_api import clean
@@ -311,6 +363,7 @@ def _ocr_junk(t):
 
 # ---------- prompt ----------
 _SHORT_REPLIES = {
+    "very well", "i'm good", "no thanks", "i'm fine", "not yet", "i guess so",
     "yes", "yeah", "yep", "no", "nope", "sure", "right", "okay", "ok", "fine",
     "i do", "i don't", "i did", "i didn't", "i am", "i'm not", "i can", "i can't",
     "i will", "i won't", "me too", "me neither", "not really", "of course", "so do i",
@@ -343,6 +396,11 @@ def _reply_context(groups, index, recent, target_id):
 
 
 _READINGS = {
+    "very well": "Usually acceptance (ठीक है।); use बहुत अच्छे से only for how well something was done.",
+    "ah": "Keep this short vocal reaction. Check surprise, pain or realization in the scene.",
+    "uh": "Keep hesitation (अं… or उह…) and any trailing pause.",
+    "i'm good": "After an offer, often नहीं, थैंक्स। After concern, मैं ठीक हूँ।",
+    "my bad": "Acknowledge a mistake naturally, e.g. सॉरी, मेरी गलती थी।",
     "i'm fine": "Check for genuine reassurance versus hiding pain. Preserve hesitation without adding a confession.",
     "it's okay": "Distinguish comforting someone, accepting an apology and declining an offer.",
     "whatever": "Could be indifference or reluctant agreement. Avoid adding an insult.",
@@ -1100,8 +1158,20 @@ def translate_pages(pages, lang, page_url="", fast=False, _retry=False, _waited=
                            if i + 1 not in by_id and g.get("kind") == "bubble" and imgs}
                 omitted.update(i for i, line in enumerate(raw_lines) if "\ufffd" in line)
                 hindi = _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted,
-                                       by_id, memory["characters"], memory.get("addresses"), memory["recent"])
+                                       by_id, memory["characters"], memory.get("addresses"), memory["recent"],
+                                       vision=bool(imgs))
             hindi = ["" if _corrupt_output(g, h) else h for g, h in zip(all_groups, hindi)]
+            if lang == "en" and not _retry:
+                for i, g in enumerate(all_groups):
+                    if by_id.get(i + 1, {}).get("sfx"):
+                        continue
+                    prior = all_groups[i-1] if i else {}
+                    previous = ""
+                    if prior.get("kind") == "bubble" and not by_id.get(i, {}).get("sfx"):
+                        previous = prior.get("text") or ""
+                    elif not i and memory.get("recent"):
+                        previous = memory["recent"][-1][0]
+                    hindi[i] = _spoken_english(g, hindi[i], memory.get("names", {}), previous)
             if not _retry and key != "unknown" and any(hindi):
                 learned = {}
                 for i, (group, line) in enumerate(zip(all_groups, hindi), 1):
@@ -1304,6 +1374,10 @@ def _corrupt_output(group, h):
         return True
     if SFX_MARK in (h or "") or not _has_words(group.get("text")):
         return False
+    if group.get("kind") == "bubble" and re.fullmatch(
+            r"\s*\[?(?:OCR (?:failed|garbled)|unreadable text|no readable text|translation unavailable)\]?\s*",
+            text, re.I) and text.strip().casefold() != group["text"].strip().casefold():
+        return True
     words = text.split()
     if len(words) < 12 or len(words) <= 2 * len(group["text"].split()):
         return False
@@ -1393,13 +1467,84 @@ def _retry_turn(i, start, end, groups, hindi, by_id, excluded):
     return context
 
 
+def _visible_letters(image, group):
+    """Require a row of separate glyph-like components on a plain bubble."""
+    if image is None or group.get("kind") != "bubble" or not group.get("box"):
+        return False
+    import cv2
+    import numpy as np
+    x, y, r, b = map(int, group["box"])
+    if not (0 <= x < r <= image.width and 0 <= y < b <= image.height
+            and 24 <= r-x <= 1200 and 12 <= b-y <= 800):
+        return False
+    gray = np.asarray(image.crop((x,y,r,b)).convert("L"))
+    if (gray > 195).mean() >= .55:
+        ink = gray < 110
+    elif (gray < 60).mean() >= .55:
+        ink = gray > 150
+    else:
+        return False
+    if not .015 <= ink.mean() <= .36:
+        return False
+    stats = cv2.connectedComponentsWithStats(ink.astype(np.uint8))[2][1:]
+    h, w = gray.shape
+    letters = [(t+ch/2, ch) for l,t,cw,ch,n in stats
+               if 6 <= ch <= .96*h and .12*ch <= cw <= 1.6*ch and n >= 10
+               and .1 <= n/(cw*ch) <= .88 and cw < w/3]
+    return 3 <= len(letters) <= 160 and any(
+        sum(abs(mid-y) < .35*height and .6*height <= size <= 1.5*height
+            for y,size in letters) >= 3 for mid,height in letters)
+
+
+def _copied_clause(source, line):
+    """Allow names and short Hinglish phrases. Check longer verbatim runs."""
+    words = re.findall(r"[a-z]+", source.lower())
+    if len(words) < 5 or not re.search("[ऀ-ॿ]", line):
+        return False
+    original = " " + " ".join(words) + " "
+    for run in re.findall(r"[A-Za-z]+(?:\s+[A-Za-z]+){4,}", line):
+        tokens = run.lower().split()
+        if any(" " + " ".join(tokens[j:j+5]) + " " in original for j in range(len(tokens)-4)):
+            return True
+    return False
+
+
+def _page_issues(groups, lines, image=None):
+    issues, seen = {}, {}
+    for i, (g, line) in enumerate(zip(groups, lines)):
+        if g.get("kind") != "bubble" or SFX_MARK in line:
+            continue
+        source = (g.get("text") or "").strip()
+        text = strip_marks(line).strip()
+        if not source and not text and _visible_letters(image, g):
+            issues[i] = "Check unread OCR bubble"
+        elif _copied_clause(source, text):
+            issues[i] = "Check copied English sentence"
+        elif len(text.split()) >= 5 and re.search("[ऀ-ॿ]", text):
+            words = set(re.findall("[a-z]+", source.lower()))
+            if len(words) < 5:
+                continue
+            key = " ".join(text.rstrip("।.!?…").split())
+            for j, other in seen.get(key, ()):
+                if len(words & other) <= .2 * min(len(words), len(other)):
+                    issues[i] = issues[j] = "Check duplicate translation"
+            seen.setdefault(key, []).append((i, words))
+    return issues
+
+
 def _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted=(), by_id=None, characters=None,
-                   addresses=None, recent=()):
+                   addresses=None, recent=(), vision=False):
     """Batch questionable dialogue with missing lines in one bounded retry."""
     by_id = by_id or {}
     known = {_norm_name(n): g for n, g in (characters or {}).items() if g in ("m", "f")}
     reasons = {i: reason for i, (g, h) in enumerate(zip(all_groups, hindi))
                if (reason := _review_reason(g, h, by_id.get(i + 1, {}), known, addresses))}
+    offset = 0
+    for image, gs in pages:
+        for j, issue in _page_issues(gs, hindi[offset:offset+len(gs)], image if vision else None).items():
+            if not by_id.get(offset+j+1, {}).get("sfx"):
+                reasons.setdefault(offset+j, issue + ". Read only this box and translate its meaning.")
+        offset += len(gs)
     miss = [i for i, (g, h) in enumerate(zip(all_groups, hindi))
             if i in reasons or i in omitted or _bad_script(h) or _corrupt_output(g, h) or
             (_has_words(g.get("text")) and
@@ -1432,6 +1577,8 @@ def _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted=(), b
         return hindi
     if not res:
         return hindi
+    if len(res[0]) != len(sub) or any(len(part) != len(gs) for part, (_, gs) in zip(res[0], sub)):
+        return hindi
     flat = [h for part in res[0] for h in part]
     hindi = list(hindi)
     for i, h in zip(idx, flat):
@@ -1443,6 +1590,7 @@ def _reask_missing(pages, all_groups, hindi, lang, page_url, fast, omitted=(), b
             continue
         if (h and any(c.isalnum() for c in strip_marks(h)) and not _bad_script(h)
                 and not _still_english(h) and not _corrupt_output(all_groups[i], h)
+                and not _copied_clause(all_groups[i].get("text") or "", h)
                 and not _review_reason(all_groups[i], h, info, known, addresses)):
             original_style = style_mark(info.get("style"))
             if original_style and not info.get("sfx") and SFX_MARK not in h:

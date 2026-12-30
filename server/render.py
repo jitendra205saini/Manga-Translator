@@ -563,7 +563,7 @@ def _bubble_shape(arr, bbox, bg):
     return cv2.erode(filled, np.ones((3, 3), np.uint8), iterations=2)
 
 
-def erase_ml(img, groups):
+def erase_ml(img, groups, ready_sounds=None):
     """Translation se pehle hi saare text mitao (AI ke jawab ke intezaar ke saath-saath chalta hai).
     Return (orig_arr, erased_arr, plans) - plans[i] = group i ke likhne ki jagah."""
     import inpaint
@@ -571,10 +571,26 @@ def erase_ml(img, groups):
     arr = orig.copy()
     H, W = arr.shape[:2]
     plans = []
-    for g in groups:
+    for index, g in enumerate(groups):
         x0, y0, x1, y1 = g["box"]
         p = 6
         ebox = (max(0, x0 - p), max(0, y0 - p), min(W, x1 + p), min(H, y1 + p))
+        # This renderer rebuilds the background from the original patch itself.
+        # Keep its tile separate so adjacent repairs never sample Hindi lettering.
+        target = ready_sounds.get(index) if ready_sounds else None
+        if target and is_sfx(target) and g["kind"] == "free" and not g.get("bbox"):
+            px, py = max(6, (x1-x0)//10), max(6, (y1-y0)//10)
+            pad = max(px, py)
+            context = (max(0,x0-px), max(0,y0-py), min(W,x1+px), min(H,y1+py))
+            isolated = all(j == index or b[2] <= x0-pad or b[0] >= x1+pad or
+                           b[3] <= y0-pad or b[1] >= y1+pad
+                           for j, b in enumerate(other["box"] for other in groups))
+            if isolated and not text_blur(orig, context):
+                l,t,r,b = ebox
+                tile = _outlined_gradient(orig[t:b,l:r], target.lstrip("\x01").strip())
+                if tile is not None:
+                    plans.append(("ready", ebox, (target, tile), 0, 0, None, g["thickness"]))
+                    continue
         bg = bg_color(arr, ebox, pad=2)
         if g["kind"] == "bubble" and g.get("bbox"):
             bx0, by0, bx1, by1 = g["bbox"]
@@ -1094,9 +1110,9 @@ def _erased_envelope(original, cleaned, box):
     return _sound_envelope(glyphs[:,0]+glyphs[:,2]/2, glyphs[:,1], glyphs[:,3], w, h)
 
 
-def _sound_envelope(centers, tops, heights, width, height):
+def _sound_envelope(centers, tops, heights, width, height, *, outlined=False):
     """Fit two quadratic boundaries from a single row of distinct glyphs."""
-    if len(centers) < 4 or width < 32 or height < 24:
+    if len(centers) < (3 if outlined else 4) or width < 32 or height < 24:
         return None
     order = np.argsort(centers)
     xs = np.asarray(centers, dtype=float)[order]
@@ -1141,34 +1157,51 @@ def _warp_sound(alpha, bounds, curves):
                      t+v*(b-t-1), cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT)
 
 
+def _rim_style(ink, white, glyph_height):
+    """Estimate relative stroke width at ridge pixels and sample the white rim."""
+    dist = cv2.distanceTransform(ink, cv2.DIST_L2, 5)
+    ridge = dist[(dist >= 1.5) & (dist == cv2.dilate(dist, None))]
+    ratio = 2 * np.median(ridge) / glyph_height if ridge.size else .18
+    weight = (b"Regular" if ratio < .09 else b"Medium" if ratio < .13
+              else b"Bold" if ratio < .18 else b"ExtraBold")
+    outside = cv2.distanceTransform(white, cv2.DIST_L2, 5)
+    peaks = (outside > 0) & (outside == cv2.dilate(outside, None))
+    samples = outside[peaks & (cv2.dilate(ink, None, iterations=6) > 0)]
+    rim = 2*np.median(samples) if samples.size else glyph_height*.03
+    return weight, int(np.clip(round(rim), 1, max(2, min(7, round(glyph_height*.055)))))
+
+
 def _outlined_gradient(patch, text):
-    """Recover tall coloured glyphs enclosed by separate white rims."""
+    """Recover lettering enclosed by distinct white rims, including grey gradients."""
     from PIL import Image
     h, w = patch.shape[:2]
     if min(h,w) < 75 or h*w > 400000:
         return None
     white = cv2.inRange(patch, (205,)*3, (255,)*3)
-    closed = cv2.morphologyEx(white, cv2.MORPH_CLOSE, np.ones((5,5), np.uint8))
+    closed = cv2.morphologyEx(white, cv2.MORPH_CLOSE, np.ones((3,3), np.uint8))
     _, labels, stats, _ = cv2.connectedComponentsWithStats(255-closed)
     ids = [i for i,(x,y,a,b,n) in enumerate(stats) if i and x*y and x+a<w and y+b<h
-           and b>.36*h and n>.014*w*h]
+           and b>.36*h and n>.01*w*h]
     if not 3 <= len(ids) <= 12:
         return None
     ink = np.isin(labels, ids).astype(np.uint8)
     x,y,a,b = cv2.boundingRect(ink)
-    if a < .63*w or not .10 < ink.mean() < .45:
+    if a < .63*w or not .065 < ink.mean() < .45:
         return None
     core = cv2.erode(ink, None, iterations=2)
     colors = [np.median(patch[(core>0) & (labels==i)], axis=0) for i in ids
               if np.count_nonzero((core>0) & (labels==i)) > 25]
-    if len(colors)!=len(ids) or np.median(np.ptp(colors,axis=1))<45:
+    if len(colors)!=len(ids):
         return None
+    if np.median(np.ptp(colors,axis=1)) < 45 and max(map(np.mean, colors)) > 155:
+        return None
+    weight, rim = _rim_style(ink, white, np.median(stats[ids,3]))
     centers = stats[ids,0]+stats[ids,2]/2
     order = np.argsort(centers)
     palette = np.stack([np.interp(np.linspace(0,w,256),centers[order],c[order])
                         for c in np.array(colors).T],axis=1).astype(np.uint8)
     alpha = Image.new("L",(a,b))
-    if not _typeset(ImageDraw.Draw(alpha),text,None,0,0,a,b,255,0,b,sfx=True,weight=b"ExtraBold"):
+    if not _typeset(ImageDraw.Draw(alpha),text,None,0,0,a,b,255,0,b,sfx=True,weight=weight):
         return None
     bounds = alpha.getbbox()
     if not bounds:
@@ -1186,30 +1219,33 @@ def _outlined_gradient(patch, text):
     scale = a/(r-l)
     matrix = np.float32([[scale,0,x-l*scale],
                          [rise/(r-l),height/(bt-t),start-l*rise/(r-l)-t*height/(bt-t)]])
-    curves = _sound_envelope(centers, stats[ids,1], stats[ids,3], a, b)
+    curves = _sound_envelope(centers, stats[ids,1], stats[ids,3], a, b, outlined=True)
     if curves is None or np.max(curves[:,1]-curves[:,0]) > 1.95*(bt-t):
         warped = cv2.warpAffine(np.asarray(alpha),matrix,(w,h),flags=cv2.INTER_CUBIC)
     else:
         warped = np.zeros((h,w), np.uint8)
         warped[y:y+b,x:x+a] = _warp_sound(alpha, bounds, curves)
     layer = Image.new("RGBA",(w,h),"white")
-    stroke = min(6, max(2, round(height*.03)), x, y, w-x-a, h-y-b)
+    stroke = min(rim, x, y, w-x-a, h-y-b)
     if stroke < 1:
         return None
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*stroke+1,)*2)
     layer.putalpha(Image.fromarray(cv2.dilate(warped,kernel)))
     layer.paste(Image.fromarray(palette[None]).resize((w,h)),(0,0),Image.fromarray(warped))
-    mask = cv2.dilate(ink,np.ones((23,23),np.uint8))
+    # Thin serifs may disappear when closing the white rim. Include its
+    # connected tips, but never follow an outline into a white panel.
+    _, rims, sizes, _ = cv2.connectedComponentsWithStats(white)
+    near = np.unique(rims[cv2.dilate(ink, None, iterations=2)>0])
+    small_rims = [j for j in near if j and sizes[j,4] < .18*w*h
+                  and sizes[j,2] < .9*w and sizes[j,3] < .95*h]
+    mask = cv2.dilate(ink, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*rim+5,)*2))
+    if small_rims:
+        mask |= cv2.dilate(np.isin(rims, small_rims).astype(np.uint8), None, iterations=2)
     if mask.mean() > .65:
         return None
-    small = cv2.resize(patch,(w//3,h//3),interpolation=cv2.INTER_AREA)
-    holes = cv2.resize(mask,small.shape[1::-1],interpolation=cv2.INTER_NEAREST)
-    holes = cv2.morphologyEx(holes,cv2.MORPH_CLOSE,np.ones((11,11),np.uint8))
-    fill = cv2.inpaint(small,holes,3,cv2.INPAINT_NS)
-    blend = cv2.resize(holes*255,(w,h))
-    blend = cv2.GaussianBlur(blend,(0,0),4)
-    base = Image.composite(Image.fromarray(cv2.resize(fill,(w,h))),
-                           Image.fromarray(patch),Image.fromarray(blend))
+    # Repair only lettering at source resolution. A blurred, expanded mask
+    # also wipes out fine speed lines and textures between letters.
+    base = Image.fromarray(cv2.inpaint(patch, mask, 3, cv2.INPAINT_NS))
     base.paste(layer,(0,0),layer)
     return base
 
@@ -1624,6 +1660,8 @@ def render_ml(img, groups, texts, pre=None, review=None):
     if not any(split_style(t or "")[1].replace("\x01", "").strip() for t in texts):
         return img.copy()
     orig, arr, plans = pre if pre is not None else erase_ml(img, groups)
+    if any(plan[0] == "ready" and plan[2][0] != text for plan, text in zip(plans, texts)):
+        orig, arr, plans = erase_ml(img, groups)
     arr = arr.copy()
     # jis text ka AI ne "" diya (watermark / noise), uska original wapas
     for (kind, ebox, *_), text in zip(plans, texts):
@@ -1641,7 +1679,7 @@ def render_ml(img, groups, texts, pre=None, review=None):
         tb = (max(0, tb[0]), max(0, tb[1]), min(W, tb[2]), min(H, tb[3]))
         if tb[2] - tb[0] < 8 or tb[3] - tb[1] < 8:
             tb = ebox
-        if t.replace("\x01", "").strip():
+        if kind != "ready" and t.replace("\x01", "").strip():
             try:
                 lay = text_layout(orig, tb)
                 if is_sfx(t):
@@ -1666,6 +1704,9 @@ def render_ml(img, groups, texts, pre=None, review=None):
     draw = ImageDraw.Draw(out)
     for i, ((kind, ebox, mask, ox, oy, bg, thick), text, (angle, rows), tb) in enumerate(
             zip(plans, texts, layouts, tboxes)):
+        if kind == "ready":
+            out.paste(mask[1], ebox)
+            continue
         if groups[i].get("bbox") and not isinstance(rows, dict):
             try:
                 title = _gradient_title(orig, groups, i, text, arr)
@@ -1686,10 +1727,12 @@ def render_ml(img, groups, texts, pre=None, review=None):
         if min(sound_box[2]-sound_box[0], sound_box[3]-sound_box[1]) < 12:
             sound_box = ebox
         if sfx and kind == "box" and not sigma:
-            x0,y0,x1,y1 = ebox
+            # Extra inpaint context can include panel edges and dilute thin ink.
+            x0,y0,x1,y1 = (max(ebox[0],tb[0]-6), max(ebox[1],tb[1]-6),
+                           min(ebox[2],tb[2]+6), min(ebox[3],tb[3]+6))
             tile = _outlined_gradient(orig[y0:y1,x0:x1], text)
             if tile is not None:
-                out.paste(tile, ebox)
+                out.paste(tile, (x0,y0))
                 continue
         if sfx and kind == "box" and not sigma:
             x0, y0, x1, y1 = ebox

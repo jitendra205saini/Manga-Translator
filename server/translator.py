@@ -325,6 +325,7 @@ def ml_groups(img, lines, lang, dets=None, allow_ja=True, strip=None):
         th = statistics.median([_thick(l["box"]) for l in mine]) if mine else             max(16, min(40, min(box[2] - box[0], box[3] - box[1]) / 3))
         groups.append({"lines": mine, "text": text, "box": box, "bbox": bbox,
                        "confirmed_sound": bool(d.get("confirmed_sound")),
+                       "repeat": bool(d.get("repeat")),
                        "speech": d["label"] == "text_bubble",
                        "kind": "bubble" if bbox else "free", "vertical": False, "thickness": th})
     if lang not in CJK_LANGS:
@@ -982,12 +983,54 @@ def _retry_sound(crop):
     return " ".join(beats) if len(scores) >= 2 and max(scores) >= .94 else ""
 
 
+def _recover_repeats(img, keep, weak):
+    """Use a verified effect as a template for weak boxes on this page."""
+    remaining = 5
+    for seed in sorted(keep.copy(), key=lambda d: not d.get("confirmed_sound")):
+        if seed["label"] != "text_free":
+            continue
+        x, y, r, b = seed["box"]
+        w, h = r-x, b-y
+        if not _sound_shape(w, h):
+            continue
+        key = seed.get("confirmed_sound")
+        widths = [w]
+        for d in weak:
+            a, t, c, u = d["box"]
+            if not (.7*h <= u-t <= 1.4*h and .38*w <= c-a <= 1.4*w):
+                continue
+            # A detector can return only the first letter of a repeated effect.
+            partial = c-a < .7*w
+            if partial:
+                c = min(img.width, a+round(statistics.median(widths)))
+                u = min(img.height, t+h)
+            box = (a,t,c,u)
+            if c-a < .7*w or any(_overlap_frac(box, k["box"]) > .15 or
+                                 _overlap_frac(k["box"], box) > .15 for k in keep):
+                continue
+            if not remaining or not paddle_ocr.available("en"):
+                return
+            if not key:
+                remaining -= 1
+                key = _retry_sound(img.crop(seed["box"]))
+            if not remaining or not _sound_key(key):
+                break
+            remaining -= 1
+            match = _retry_sound(img.crop(box))
+            if match and _sound_beats(match) == _sound_beats(key):
+                if not partial:
+                    widths.append(c-a)
+                seed["confirmed_sound"] = key
+                seed["repeat"] = True
+                keep.append(dict(d, box=box, confirmed_sound=match, repeat=True))
+
+
 def _detect_with_sounds(img):
-    candidates = detector.detect(img, threshold=.18)
+    candidates = detector.detect(img, threshold=.03)
     keep = [d for d in candidates if d.get("score", 1) >= .3]
     budget = 2
     for d in sorted(candidates, key=lambda v: -v.get("score", 1)):
-        if d["label"] != "text_free" or d.get("score", 1) >= .3:
+        if d["label"] != "text_free" or not .18 <= d.get("score", 1) < .3:
             continue
         x, y, r, b = d["box"]
         if not _sound_shape(r-x, b-y):
@@ -1008,6 +1051,10 @@ def _detect_with_sounds(img):
             sound = _retry_sound(img.crop((x,y,r,b)))
             if sound:
                 keep.append(dict(d, confirmed_sound=sound))
+    weak = sorted((d for d in candidates if d["label"] == "text_free" and d.get("score", 1) < .18),
+                  key=lambda d: -d["score"])
+    if weak:
+        _recover_repeats(img, keep, weak)
     return keep
 
 
@@ -1202,6 +1249,10 @@ def _sound_fallback(group, translated):
         return translated
     beats = _sound_beats(group.get("text"))
     answer = llm.strip_marks(translated).strip().rstrip("!.…")
+    if group.get("repeat") and beats:
+        answer = ""  # Each physical mark already has its own box.
+    if (group.get("text") or "").strip("!. ").upper() == "CLENCH" and answer in ("", "क्लेंच", "क्लैन्च"):
+        return llm.SFX_MARK + "कस!"
     if _cry(group.get("text")) and (not answer or _cry(answer)):
         ending = "…" if group["text"].strip().endswith(("..", "…")) else "!"
         return llm.SFX_MARK + "उफ़, आह" + ending
@@ -1299,8 +1350,11 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
         result = {"image": None, "lang": lang, "bubbles": 0}
     else:
         # text mitana (LaMa) aur AI translation saath-saath
-        erase_task = asyncio.create_task(asyncio.to_thread(erase_ml, img, groups))
-        if all(g.get("_ko_sound") for g in groups):
+        ready = {i: _sound_fallback(g, "") for i,g in enumerate(groups)
+                 if lang == "en" and g.get("repeat") and g.get("confirmed_sound")
+                 and _artwork(g) and _sound_key(g["text"]) and not g.get("_ko_sound")}
+        erase_task = asyncio.create_task(asyncio.to_thread(erase_ml, img, groups, ready))
+        if all(g.get("_ko_sound") or i in ready for i,g in enumerate(groups)):
             ai = ([""] * len(groups), "local-sfx")
         else:
             ai = await llm.translate_with_llm(img, groups, lang, page_url, fast)
@@ -1356,7 +1410,7 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
     return result
 
 
-def _review_dialogue(groups, hindi, rows, pre, out):
+def _review_dialogue(groups, hindi, rows, pre, out, original=None):
     """Advisory checks for the local editor. Never rewrite or retransmit text."""
     import cv2
     import numpy as np
@@ -1408,6 +1462,8 @@ def _review_dialogue(groups, hindi, rows, pre, out):
             if np.count_nonzero((stats[:, 4] >= 7) & (stats[:, 3] >= 5)) >= 3:
                 warn(i, "Possible original lettering")
 
+    for idx, reason in llm._page_issues(groups, hindi, original).items():
+        warn(idx, reason)
     active = []
     for top, bottom, left, right, i in sorted(spans):
         active = [s for s in active if s[1] > top]
@@ -1429,7 +1485,7 @@ def _render_page(img, groups, hindi, pre, lang, provider, own_w, own_h, L, R, n_
     out = render_ml(img, groups, hindi, pre, review=rows)
     can_edit = pre is not None and provider != "skip"
     try:
-        review = _review_dialogue(groups, hindi, rows, pre, out) if can_edit else {}
+        review = _review_dialogue(groups, hindi, rows, pre, out, img) if can_edit else {}
     except Exception as exc:
         # An optional diagnostic must never block delivery of a rendered page.
         print("[review] skipped:", type(exc).__name__)

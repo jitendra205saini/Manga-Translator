@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.15.5-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.16.0-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.hinglish.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.hinglish.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -47,6 +47,8 @@ Pehle do examples mein dard ki awaaz hai. Teesre mein HUG bubble ke bahar likha 
 **Development code mein watermark check.** [Saved webtoon strip](docs/webtoon-en.jpg) mein ship ke neeche site ke logo par galti se “धड़ाम!” likh gaya tha. Naye filter ne logo ko translation se bahar rakha aur saare 8 detected dialogue groups bachaye. [Purane output](docs/webtoon-hi.jpg) mein galti dekh sakte ho. [Filter kaise kaam karta hai](docs/ARCHITECTURE.md#sound-effects-and-site-credits).
 
 ### 2. Aadha bubble ek image mein, aadha agli mein
+
+**v2.16.0** — Repeated SFX ki pehchaan, original ke hisaab se lettering aur cleanup, isolated effects ka fast render aur dialogue checks. Neeche references aur speed tests dekho.
 
 **v2.15.5** — Vertical SFX ko dono taraf ghumakar OCR retry hota hai. Repeat sounds aur galat padhe gaye letters bhi dobara check hote hain.
 
@@ -283,20 +285,37 @@ Project code [MIT](LICENSE) ke under hai. [Fonts ke licences](server/fonts/) aur
 
 ### Kis project se kya seekha
 
-Upar un models aur code ka credit hai jo project mein use hue hain. Neeche research ke references hain. Kuch ideas par abhi kaam baaki hai.
+Neeche design references, actual dependencies aur research mein compare kiye alternatives diye hain. Har row mein project ka role bataya hai.
 
 | Project | Kya dekha | Hamare project mein iska use |
 |---|---|---|
 | [Warp.js](https://github.com/benjamminf/warpjs) | Text ki shape badalne ka idea | OpenCV renderer original SFX ka jhukaav dekhkar poore Hindi word ko matraon ke saath stretch karta hai. |
 | [SynthTIGER CurveLayout](https://github.com/clovaai/synthtiger/blob/master/synthtiger/components/layout/curve_layout.py) | Curved lettering | Renderer poore Hindi word ko ek saath modta hai taaki matraen letters ke saath rahen. |
-| [ABCNet BezierAlign](https://github.com/aim-uofa/AdelaiDet/blob/master/adet/layers/bezier_align.py) | Do curves ke beech text fit karna | OpenCV se 4–12 alag letter shapes ke upar aur neeche ke curves estimate hote hain. Shape clear na ho toh pehle wala stretch aur tilt rehta hai. Extra model ki zaroorat nahi hai. |
+| [ABCNet BezierAlign](https://github.com/aim-uofa/AdelaiDet/blob/master/adet/layers/bezier_align.py) | Do curves ke beech text fit karna | OpenCV se 3–12 outlined ya 4–12 alag letter shapes ke upar aur neeche ke curves estimate hote hain. Shape clear na ho toh pehle wala stretch aur tilt rehta hai. Extra model ki zaroorat nahi hai. |
 | [Manga Image Translator](https://github.com/zyddnys/manga-image-translator) | OCR thresholds aur glossary | Doubtful readings compare karna aur naam consistent rakhna. Custom glossary abhi planned hai. |
-| [BallonsTranslator](https://github.com/dmMaze/BallonsTranslator) | Ek bubble ka text aur style edit karna | Aage correction aur undo feature ke liye reference. |
+| [BallonsTranslator](https://github.com/dmMaze/BallonsTranslator) | Ek bubble ka text aur style edit karna | `extension/content.js` aur `server/translator.py` mein per-bubble correction aur saved original se re-render. |
 | [Koharu](https://github.com/koharu-rs/koharu) | SFX alag detect karna aur aksharon ka mask banana | Missed SFX aur aas-paas ki artwork bachane ke liye research. |
 | [COO](https://github.com/ku21fan/COO-Comic-Onomatopoeia) | Bikhre hue sound effects ke tukde jodna | Kate SFX par research. Abhi hum position aur overlap se strips jodte hain. |
 | [MTL Studio](https://github.com/yucarez/mtl-studio) | Page ka context, OCR correction aur lettering | Poore page ka prompt aur alag shapes ke bubbles mein text fitting compare karna. |
 | [Mihon](https://github.com/mihonapp/mihon) | [Long-strip settings](https://mihon.app/docs/guides/reader-settings) | Reading mode aur pages ke beech ki spacing ke liye reference. |
 | [Komga](https://github.com/gotson/komga) | [Continuous webtoon reading](https://komga.org/docs/guides/webreader-divina/) | Offline reader mein continuous scrolling ke liye reference. |
+| [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) · [monkt ONNX](https://huggingface.co/monkt/paddleocr-onnx) | English, Korean aur Chinese OCR | `paddle_ocr.py` tirchhe aur sideways English crops ek batch mein padhta hai. `translator.py` readings ka match check karta hai. |
+| [Manga OCR](https://github.com/kha-white/manga-ocr) · [ONNX](https://huggingface.co/l0wgear/manga-ocr-2025-onnx) | Japanese lettering | `mangaocr.py` Japanese text regions ko ONNX model se padhta hai. |
+| [Baloo 2](https://github.com/EkType/Baloo2) · [Google Fonts](https://github.com/google/fonts) · [Noto](https://github.com/notofonts/notofonts.github.io) | Devanagari fonts | `download_assets.py` fonts laata hai. `render.py` available weight aur fallback font chunta hai. |
+| [OpenCV](https://github.com/opencv/opencv) · [Pillow](https://github.com/python-pillow/Pillow) | Image processing | OpenCV se stroke measurement, mask, cleanup aur warp. Pillow se Hindi text layout aur layers jodna. |
+| [IndicTrans2](https://github.com/AI4Bharat/IndicTrans2) · [CTranslate2](https://github.com/OpenNMT/CTranslate2) · [model files](https://huggingface.co/jitendra25/subsaathi-models) | Local translation | `indictrans.py` converted 200M model se English → Hindi offline chalata hai. |
+| [comic-text-detector](https://github.com/dmMaze/comic-text-detector) · [OnnxOCR](https://github.com/elecmonkey/OnnxOCR) · [Magi](https://github.com/ragavsachdeva/magi) | Research ke alternatives | Isi order mein pixel masks, multilingual OCR aur speaker pehchaan compare kiye. Ye teen packages install nahi hote. |
+| [MangoTL](https://github.com/gpdir16/MangoTL) · [NekoTranslate](https://github.com/thenekodev/nekotranslate-browser-extension) · [ComicTL](https://github.com/kiuyha/ComicTL) | Browser translation survey | Isi order mein extension/server design, page par translation aur doosre reader workflows dekhe. Sirf comparison ke liye. |
+
+### SFX aur dialogue mein apne changes · v2.16.0
+
+- **Pehchaan** — `translator.py` mein `_recover_repeats` ek confirmed SFX ki size aur OCR se baaki weak boxes check karta hai. Adhoore box ki width matched letters se estimate hoti hai. Har effect ka apna Hindi beat hai. Page par maximum 5 extra crop checks is step ke liye hain.
+- **Font aur colour** — `render.py` mein `_rim_style` original stroke aur safed border naapta hai. `_outlined_gradient` grey ya coloured ink se gradient banata hai. Clear border wale 3–12 letters par curve try hota hai. Baaki cases mein 4–12 shapes chahiye. Shape doubtful ho toh tilt aur stretch use hote hain.
+- **Artwork** — Original resolution par letter aur border ke neeche ka hissa repair hota hai. Paas ki texture bachane ke liye poora patch blur nahi hota. SFX Studio mein manual PNG export alag hai.
+- **Dialogue** — `llm.py` short replies, pauses aur known names ki spelling check karta hai. Alag lines ka same lamba translation, copied English aur unread bubble par selective retry ho sakta hai. Blank OCR ke liye image aur letters ke signs zaroori hain.
+- **Speed** — Confirmed repeated SFX ka Hindi pehle se pata ho aur box alag ho toh tile ek baar banta hai. Tile fail ho ya text badle toh normal cleanup chalta hai. Sirf locally resolved sounds wale pages par translation API skip hoti hai.
+
+Do local samples mein cleanup + render ka median (warm-up ke baad 3 runs, har baar repair cache clear) chaar TAT ke liye 2236 → 724 ms aur do TAK ke liye 1797 → 64 ms tha. Dono outputs Phase 4 se pixel-for-pixel match hue. Ismein OCR, network aur chapter loading ka time shaamil nahi hai.
 
 [Research notes aur test plan](READING_RESEARCH.md) mein [context par COLING study](https://aclanthology.org/2025.coling-main.232/) aur Hindi quality check karne ka tareeka hai.
 

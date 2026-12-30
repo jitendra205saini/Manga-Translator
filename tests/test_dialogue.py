@@ -11,6 +11,65 @@ import llm
 
 
 class DialogueTests(unittest.TestCase):
+    def test_page_quality_only_retries_unrelated_duplicates_and_copied_clauses(self):
+        groups = [dict(kind="bubble", text=s) for s in (
+            "Leave the house before the moon rises", "My father taught me to fight",
+            "Please come back home right now", "Are you okay?")]
+        same = "आज मुझे घर जाना होगा।"
+        lines = [same, same, "प्लीज़ come back home right now", "तुम ठीक हो?"]
+        self.assertEqual(set(llm._page_issues(groups, lines)), {0,1,2})
+        self.assertFalse(llm._page_issues([groups[0]]*2, [same]*2))
+        self.assertFalse(llm._page_issues(groups[:2], ["हाँ!", "हाँ!"]))
+        self.assertFalse(llm._page_issues(groups[:1], ["आज का प्लान OK है।"]))
+        corrected = ["चाँद निकलने से पहले घर छोड़ दो।", "पापा ने मुझे लड़ना सिखाया।", "अभी घर वापस आओ।"]
+        with patch.object(llm, "translate_pages", return_value=([corrected], "test")) as retry:
+            result = llm._reask_missing([(None, groups)], groups, lines, "en", "", False)
+            self.assertEqual(result, corrected + lines[3:])
+            retry.assert_called_once()
+            self.assertEqual(len(retry.call_args.args[0][0][1]), 3)
+        with patch.object(llm, "translate_pages", return_value=([corrected[1:]], "test")):
+            self.assertEqual(llm._reask_missing([(None, groups)], groups, lines, "en", "", False), lines)
+
+    def test_blank_ocr_requires_visual_evidence_and_vision(self):
+        from PIL import ImageDraw
+        im = Image.new("RGB", (120, 54), "white")
+        group = dict(kind="bubble", text="", box=(0,0,120,54))
+        self.assertFalse(llm._visible_letters(im, group))
+        draw = ImageDraw.Draw(im)
+        for x in (15, 45, 75):
+            draw.line([(x,12),(x,40),(x+15,40)], fill="black", width=4)
+        self.assertTrue(llm._visible_letters(im, group))
+        with patch.object(llm, "translate_pages", return_value=([["रुको!"]], "test")) as retry:
+            args = ([(im,[group])], [group], [""], "en", "", False)
+            self.assertEqual(llm._reask_missing(*args), [""])
+            retry.assert_not_called()
+            self.assertEqual(llm._reask_missing(*args, vision=True), ["रुको!"])
+        self.assertTrue(llm._corrupt_output(dict(group, text="Please help!"), "[OCR failed]"))
+
+    def test_spoken_turns_preserve_intent_and_pauses(self):
+        def spoken(source, line="", previous="", kind="bubble"):
+            return llm._spoken_english(dict(text=source, kind=kind), line, {}, previous)
+        self.assertEqual(spoken("Ah."), "आह।")
+        self.assertEqual(spoken("Uh.….", ""), "अं…")
+        self.assertEqual(spoken("Ah.", "ओह।"), "ओह।")
+        self.assertEqual(spoken("Ah.", kind="free"), "")
+        self.assertEqual(spoken("Very well.", "बहुत अच्छी तरह से", "Wait here."), "ठीक है")
+        for previous in ("How well can you swim?", ""):
+            self.assertEqual(spoken("Very well.", "बहुत अच्छी तरह से", previous), "बहुत अच्छी तरह से")
+        groups = [dict(kind="bubble", text=t) for t in ("Want coffee?", "I'm good.")]
+        self.assertEqual(llm._reply_context(groups, 1, [], 2), {"question_id": 1})
+
+    def test_vowel_variants_require_source_and_known_spelling(self):
+        names = {"Juheon Suh": "जूहेओन सुह"}
+        def fix(source, line):
+            return llm._spoken_english(dict(kind="bubble", text=source), line, names)
+        self.assertEqual(fix("Jooheon Suh!", "जूहोन सुह!"), "जूहेओन सुह!")
+        self.assertEqual(fix("Jooheon?", "जूहियन?"), "जूहेओन?")
+        self.assertEqual(fix("Jooheon!", "जूहिओन!"), "जूहेओन!")
+        self.assertEqual(fix("Someone!", "जूहिओन!"), "जूहिओन!")
+        names["Other"] = "जूहिओन"
+        self.assertEqual(fix("Jooheon!", "जूहिओन!"), "जूहिओन!")
+
     def test_voice_samples_follow_the_pair_and_current_address(self):
         info = {"speaker": "Mira", "listener": "Raj"}
         line = "आपके पास थोड़ा टाइम है?"

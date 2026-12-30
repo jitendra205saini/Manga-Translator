@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.15.5-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.16.0-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -47,6 +47,8 @@ These matching crops show two cries of pain and an action label outside a bubble
 **Watermark check in the source.** On the [saved webtoon strip](docs/webtoon-en.jpg), the old output put “धड़ाम!” over a site logo below the ship. The new filter excluded that logo before translation and kept all eight detected speech groups. The [saved output](docs/webtoon-hi.jpg) shows the original failure. See [how the check works](docs/ARCHITECTURE.md#sound-effects-and-site-credits).
 
 ### 2. One bubble cut across two images
+
+**v2.16.0** — Repeated sound effects, adaptive lettering and background repair, faster rendering for isolated effects, and selective dialogue checks. See the project references below for implementation details and benchmarks.
 
 **v2.15.5** — Vertical sound effects get sideways OCR retries. The reader also checks repeated sounds and likely misread lettering before replacing it.
 
@@ -283,20 +285,37 @@ For local English translation, enable Local AI and disable Gemini, Groq and Back
 
 ### Project references
 
-The credits above identify models and adapted code. The projects below informed our research and design. Some ideas are still under evaluation.
+The table distinguishes design references, runtime dependencies and alternatives considered during research.
 
 | Project | What we studied | Where it matters here |
 |---|---|---|
 | [Warp.js](https://github.com/benjamminf/warpjs) | Transforming lettering with geometry | Our OpenCV renderer stretches a shaped Hindi sound effect as one unit using the slope of the original lettering. |
 | [SynthTIGER CurveLayout](https://github.com/clovaai/synthtiger/blob/master/synthtiger/components/layout/curve_layout.py) | Curved lettering | The renderer bends the entire shaped Hindi word so vowel marks move with the letters. |
-| [ABCNet BezierAlign](https://github.com/aim-uofa/AdelaiDet/blob/master/adet/layers/bezier_align.py) | Mapping text between curved boundaries | Our OpenCV implementation estimates two quadratic curves from 4–12 distinct letter shapes. Unclear shapes retain the existing stretch and tilt. No extra model is required. |
+| [ABCNet BezierAlign](https://github.com/aim-uofa/AdelaiDet/blob/master/adet/layers/bezier_align.py) | Mapping text between curved boundaries | Our OpenCV implementation estimates two quadratic curves from 3–12 outlined glyphs or 4–12 distinct letter shapes. Unclear shapes retain the existing stretch and tilt. No extra model is required. |
 | [Manga Image Translator](https://github.com/zyddnys/manga-image-translator) | OCR thresholds and glossaries | Compare uncertain readings and keep character names consistent. A user-editable glossary is planned. |
-| [BallonsTranslator](https://github.com/dmMaze/BallonsTranslator) | Editing individual text regions and styling | Reference for a future correction tool with undo. |
+| [BallonsTranslator](https://github.com/dmMaze/BallonsTranslator) | Editing individual text regions and styling | Per-bubble correction and re-rendering from saved original pixels in `extension/content.js` and `server/translator.py`. |
 | [Koharu](https://github.com/koharu-rs/koharu) | Separate detection of sound effects and glyph masks | Evaluate missed effects and protect nearby artwork. |
 | [COO](https://github.com/ku21fan/COO-Comic-Onomatopoeia) | Linking fragments of drawn sounds | Research for split SFX. Our current strip logic uses geometry. |
 | [MTL Studio](https://github.com/yucarez/mtl-studio) | Page context, OCR correction and lettering | Compare page-level prompts and text fitting inside irregular bubbles. |
 | [Mihon](https://github.com/mihonapp/mihon) | [Long-strip reader settings](https://mihon.app/docs/guides/reader-settings) | Reference for reading modes and spacing. |
 | [Komga](https://github.com/gotson/komga) | [Continuous webtoon reading](https://komga.org/docs/guides/webreader-divina/) | Inspired the offline reader’s continuous vertical layout. |
+| [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) · [monkt ONNX](https://huggingface.co/monkt/paddleocr-onnx) | English, Korean and Chinese OCR | `paddle_ocr.py` batches tilted and sideways English crops. `translator.py` checks agreement across readings. |
+| [Manga OCR](https://github.com/kha-white/manga-ocr) · [ONNX](https://huggingface.co/l0wgear/manga-ocr-2025-onnx) | Japanese lettering | `mangaocr.py` reads Japanese text regions using the ONNX conversion. |
+| [Baloo 2](https://github.com/EkType/Baloo2) · [Google Fonts](https://github.com/google/fonts) · [Noto](https://github.com/notofonts/notofonts.github.io) | Devanagari fonts | `download_assets.py` fetches fonts. `render.py` selects available weights and fallback fonts. |
+| [OpenCV](https://github.com/opencv/opencv) · [Pillow](https://github.com/python-pillow/Pillow) | Image processing | Stroke measurement, masks, inpainting and remapping in OpenCV. Hindi text layout and compositing in Pillow. |
+| [IndicTrans2](https://github.com/AI4Bharat/IndicTrans2) · [CTranslate2](https://github.com/OpenNMT/CTranslate2) · [model files](https://huggingface.co/jitendra25/subsaathi-models) | Local translation | `indictrans.py` runs English → Hindi locally using the converted 200M model. |
+| [comic-text-detector](https://github.com/dmMaze/comic-text-detector) · [OnnxOCR](https://github.com/elecmonkey/OnnxOCR) · [Magi](https://github.com/ragavsachdeva/magi) | Alternatives evaluated in research notes | Pixel masks, multilingual OCR and character attribution respectively. These three packages are outside the installed pipeline. |
+| [MangoTL](https://github.com/gpdir16/MangoTL) · [NekoTranslate](https://github.com/thenekodev/nekotranslate-browser-extension) · [ComicTL](https://github.com/kiuyha/ComicTL) | Browser translation survey | Extension/server architecture, in-page translation and alternative reader workflows respectively. Comparison only. |
+
+### SFX and dialogue changes in this checkout · v2.16.0
+
+- **Detection** — In `translator.py`, `_recover_repeats` checks weak boxes against the size and OCR of a confirmed sound. Matched widths help reconstruct partial boxes. Each occurrence gets its own Hindi beat. This step allows up to five additional crop checks per page.
+- **Lettering** — In `render.py`, `_rim_style` measures strokes and white borders. `_outlined_gradient` samples grey or coloured ink. Curve fitting accepts 3–12 clearly outlined glyphs or 4–12 shapes in the general path. Uncertain curves fall back to tilt and stretch.
+- **Artwork** — The renderer repairs lettering and rims at source resolution, preserving texture outside the mask. SFX Studio provides separate manual PNG export.
+- **Dialogue** — `llm.py` checks short replies, pauses and spelling against known names. Unrelated lines with identical long translations, copied English clauses and unread bubbles can trigger a selective retry. Blank OCR needs visual evidence of lettering and a vision provider.
+- **Speed** — Isolated repeated sounds with a known Hindi translation can use a single finished tile. Failed tiles and changed text use normal cleanup. Pages containing only locally resolved effects skip the translation API.
+
+On two local samples, median cleanup + rendering time after warm-up (three runs, repair cache cleared each run) fell from 2,236 to 724 ms for four TAT effects and from 1,797 to 64 ms for two TAK effects. Both outputs matched Phase 4 pixel-for-pixel. These timings exclude OCR, network requests and chapter loading.
 
 See the [research notes and test plan](READING_RESEARCH.md) for the [COLING study on context](https://aclanthology.org/2025.coling-main.232/) and our Hindi evaluation criteria.
 

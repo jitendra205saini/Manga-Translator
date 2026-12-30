@@ -13,6 +13,22 @@ from PIL import Image, ImageDraw
 
 
 class Rendering(unittest.TestCase):
+    def test_ready_sound_is_reused_only_for_matching_text(self):
+        image = Image.new("RGB", (220, 150), "white")
+        group = dict(kind="free", box=(20,20,200,130), thickness=24)
+        target = "\x01टक!"
+        tile = Image.new("RGB", (192,122), "red")
+        with patch.object(r, "_outlined_gradient", return_value=tile) as make:
+            pre = r.erase_ml(image, [group], {0: target})
+            self.assertEqual(pre[2][0][0], "ready")
+            out = r.render_ml(image, [group], [target], pre)
+            self.assertEqual(out.getpixel((60,60)), (255,0,0))
+            make.assert_called_once()
+        with patch.object(r, "erase_ml", wraps=r.erase_ml) as redo:
+            edited = r.render_ml(image, [group], ["रुको"], pre)
+            redo.assert_called_once()
+            self.assertNotEqual(edited.getpixel((60,60)), (255,0,0))
+
     def test_curved_monochrome_sound_and_transparency(self):
         clean = np.full((120,240,3), 255, np.uint8)
         source = clean.copy()
@@ -53,6 +69,36 @@ class Rendering(unittest.TestCase):
             self.assertGreater(np.ptp(y), 80)
             self.assertTrue(x.min() >= 20 and x.max() < 220)
             self.assertTrue(y.min() >= 20 and y.max() < 160)
+
+    def test_rim_style_tracks_width(self):
+        def sample(width, rim):
+            ink = np.zeros((130, 80), np.uint8)
+            ink[15:115,25:25+width] = 1
+            white = (r.cv2.dilate(ink, None, iterations=rim) - ink)*255
+            return r._rim_style(ink, white, 100)
+        thin, narrow = sample(6, 2)
+        thick, wide = sample(22, 5)
+        self.assertEqual((thin, thick), (b"Regular", b"ExtraBold"))
+        self.assertLess(narrow, wide)
+
+    def test_three_outlined_letters_allow_curve(self):
+        xs = np.array([30, 100, 170])
+        curves = r._sound_envelope(xs, [12,0,12], [65]*3, 200, 77, outlined=True)
+        self.assertLess(curves[100,0], curves[0,0])
+        self.assertIsNone(r._sound_envelope(xs, [12,0,12], [65]*3, 200, 77))
+
+    def test_outline_repair_preserves_outer_texture(self):
+        patch = np.full((140, 240, 3), 85, np.uint8)
+        patch[:, ::2] = 110
+        for x in (16, 94, 172):
+            patch[18:122,x:x+50] = 255
+            patch[21:119,x+3:x+47] = 20
+        tile = r._outlined_gradient(patch, "टक!")
+        self.assertIsNotNone(tile)
+        result = np.asarray(tile)
+        np.testing.assert_array_equal(result[:10], patch[:10])
+        np.testing.assert_array_equal(result[-10:], patch[-10:])
+        self.assertFalse(np.array_equal(result, patch))
 
     def test_gradient_sound_follows_original_slope(self):
         patch = np.full((300,400,3), 45, np.uint8)

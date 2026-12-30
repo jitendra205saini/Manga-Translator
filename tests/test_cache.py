@@ -262,6 +262,20 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(tr._sound_beats("TAKTAK"), ("TAK", "TAK"))
             self.assertFalse(tr._sound_beats("TALK TALK"))
 
+    def test_repeated_sound_needs_matching_reads_and_clear_artwork(self):
+        page = Image.new("RGB", (600, 600))
+        def art(x,y):
+            return dict(label="text_free", box=(x,y,x+150,y+90), score=.04)
+        keep = [dict(art(10,10), confirmed_sound="Tak"),
+                dict(label="bubble", box=(0,130,190,260))]
+        with patch.object(tr.paddle_ocr, "available", return_value=True), patch.object(
+                tr, "_retry_sound", side_effect=["TAT", "TAK"]) as read:
+            tr._recover_repeats(page, keep, [art(10,140), art(200,10), art(200,150), art(201,151)])
+            self.assertEqual(read.call_count, 2)
+            self.assertEqual(len(keep), 3)
+            self.assertEqual(keep[-1]["box"], (200,150,350,240))
+            self.assertTrue(keep[0]["repeat"])
+
     async def test_weak_art_requires_confirmed_sound(self):
         page = Image.new("RGB", (500, 500))
         candidates = [dict(label="text_free", box=(10,y,170,y+70), score=.19)
