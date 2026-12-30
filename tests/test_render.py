@@ -13,6 +13,19 @@ from PIL import Image, ImageDraw
 
 
 class Rendering(unittest.TestCase):
+    def test_dialogue_glow_tracks_each_hue_and_skips_plain_white(self):
+        for rgb in ((84,72,31), (34,22,88), (17,95,60)):
+            patch = np.zeros((90,160,3), np.uint8)
+            for x in (22,58,94,130):
+                patch[15:75,x-5:x+10] = rgb
+                patch[20:70,x:x+5] = 250
+            core, color, radius, _ = r._dialogue_glow(patch, (0,0,0))
+            np.testing.assert_array_equal(color, rgb)
+            self.assertEqual(core, (250,250,250))
+            patch[patch.max(axis=2)<200] = 0
+            self.assertIsNone(r._dialogue_glow(patch, (0,0,0)))
+            self.assertIsNone(r._dialogue_glow(255-patch, (255,255,255)))
+
     def test_loose_bubble_ignores_white_gutter_and_reserves_aside(self):
         arr = np.full((400,500,3), 255, np.uint8)
         r.cv2.ellipse(arr, (150,125), (108,80), 0, 0, 360, (0,0,0), 3)

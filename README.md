@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.16.2-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.16.3-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -47,6 +47,8 @@ These matching crops show two cries of pain and an action label outside a bubble
 **Watermark check in the source.** On the [saved webtoon strip](docs/webtoon-en.jpg), the old output put “धड़ाम!” over a site logo below the ship. The new filter excluded that logo before translation and kept all eight detected speech groups. The [saved output](docs/webtoon-hi.jpg) shows the original failure. See [how the check works](docs/ARCHITECTURE.md#sound-effects-and-site-credits).
 
 ### 2. One bubble cut across two images
+
+**v2.16.3** — Hindi dialogue in dark bubbles can now retain the original coloured glow. The renderer samples each halo separately and uses lighter lettering with a soft fade.
 
 **v2.16.2** — Bubble placement follows the original text when a detection includes white space outside the outline. The renderer protects outline corners and reserves room for handwritten asides.
 

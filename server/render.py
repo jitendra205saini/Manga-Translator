@@ -438,7 +438,7 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False, weigh
     return True
 
 
-def draw_in_mask(draw, text, mask, ox, oy, fg, bg, thickness, tbox=None):
+def draw_in_mask(draw, text, mask, ox, oy, fg, bg, thickness, tbox=None, weight=None):
     """Bubble ki asli shape mein text fit karo (oval ho ya tircha)."""
     # chhote bubble mein kinare se kam jagah chhodo (6 px ek chhote bubble ka bada hissa kha jaata hai)
     hh, ww = mask.shape
@@ -459,7 +459,7 @@ def draw_in_mask(draw, text, mask, ox, oy, fg, bg, thickness, tbox=None):
             inner = inner & lim
     if inner.sum() < 50:
         inner = mask
-    return _typeset(draw, text, inner, ox, oy, ww, hh, fg, bg, thickness)
+    return _typeset(draw, text, inner, ox, oy, ww, hh, fg, bg, thickness, weight=weight)
 
 
 # ---------------- ML detector wale groups (kind = "bubble" / "free") ----------------
@@ -995,6 +995,33 @@ def _relative_light(rgb):
     v = np.asarray(rgb, dtype=float) / 255
     linear = np.where(v <= .04045, v / 12.92, ((v + .055) / 1.055) ** 2.4)
     return float(linear @ [.2126, .7152, .0722])
+
+
+def _dialogue_glow(crop, bg):
+    """Look for a consistent coloured halo fading out from near-white strokes."""
+    if max(bg) > 35 or not 400 <= crop.shape[0]*crop.shape[1] <= 450000:
+        return None
+    bright = crop.min(axis=2) >= 170
+    if not .012 < bright.mean() < .42:
+        return None
+    distance = cv2.distanceTransform((~bright).astype(np.uint8), cv2.DIST_L2, 5)
+    ring = crop[(distance >= 2) & (distance < 4)]
+    outer = crop[(distance >= 7) & (distance < 10)]
+    if min(len(ring), len(outer)) < 30:
+        return None
+    color = np.median(ring, axis=0) - bg
+    strength = color.max()
+    if np.ptp(color) < 20 or strength < 32:
+        return None
+    hi, lo = color.argmax(), color.argmin()
+    if (ring[:,hi].astype(float) - ring[:,lo] > 12).mean() < .65:
+        return None
+    fade = (np.median(outer[:,hi]) - bg[hi]) / strength
+    if fade > .72:
+        return None
+    radius = float(np.clip(3.5 + 8*fade, 3.5, 9))
+    core = tuple(np.median(crop[bright], axis=0).astype(int).tolist())
+    return core, np.maximum(color, 0), radius, distance
 
 
 def _panel_color(crop, background, current):
@@ -1822,8 +1849,15 @@ def render_ml(img, groups, texts, pre=None, review=None):
             finally:
                 _style.reset(token)
             continue
+        glow = None
+        if (kind == "mask" and not rows and not sfx and not angle and not sigma
+                and max(bg) <= 35 and mask.size <= 750000):
+            gx, gy, gr, gb = tb
+            glow = _dialogue_glow(orig[gy:gb,gx:gr], bg)
+            if glow is not None:
+                fgc = glow[0]
         layer = None
-        if sigma or angle:
+        if sigma or angle or glow is not None:
             # Bound intermediate buffers by the lettering, even on tall strips.
             if kind == "mask":
                 mh, mw = mask.shape
@@ -1856,7 +1890,14 @@ def render_ml(img, groups, texts, pre=None, review=None):
                     if m.sum() < 0.5 * mask.sum():
                         m = mask
                     center = (ox + mw / 2, oy + mh / 2)
-                placed = draw_in_mask(d, text, m, ox, oy, fgc, bg, thick, None if angle else tb)
+                if glow is not None:
+                    # Leave room for light to fade before reaching the bubble edge.
+                    inset = min(18, round(min(m.shape)*.06))
+                    smaller = cv2.erode(m, None, iterations=inset)
+                    if smaller.sum() > .55*m.sum():
+                        m = smaller
+                placed = draw_in_mask(d, text, m, ox, oy, fgc, bg, thick, None if angle else tb,
+                                      weight=b"Regular" if glow is not None else None)
             else:
                 if sfx:
                     placed = draw_sfx(d, text, box, fg)
@@ -1892,6 +1933,28 @@ def render_ml(img, groups, texts, pre=None, review=None):
                 alpha = np.asarray(layer.getchannel("A"))
                 layer.putalpha(Image.fromarray(alpha * (mask != 0)))
             base = out.crop(target).convert("RGBA")
+            if glow is not None:
+                core, color, radius, old_distance = glow
+                pixels = np.array(base.convert("RGB"))
+                # Remove remnants of the old halo only inside the bubble.
+                x,y,u,v = max(gx,tx), max(gy,ty), min(gr,right), min(gb,bottom)
+                if u > x and v > y:
+                    old = old_distance[y-gy:v-gy,x-gx:u-gx] < radius*2.5
+                    old &= mask[y-ty:v-ty,x-tx:u-tx] != 0
+                    pixels[y-ty:v-ty,x-tx:u-tx][old] = bg
+                # Ignore the dark outline that normal dialogue uses for contrast.
+                ink = np.asarray(layer)[:,:,:3].min(axis=2).astype(np.float32)
+                ink = np.clip((ink-min(bg))/max(1,min(core)-min(bg)),0,1) * (alpha.astype(np.float32)/255)
+                near = cv2.GaussianBlur(ink, (0,0), max(1.1, radius*.38))
+                soft = cv2.GaussianBlur(ink, (0,0), radius*1.35)
+                # A narrow halo needs a stronger core to survive reader downscaling.
+                gain = float(np.clip(6.0/radius, 1, 1.45))
+                halo = (near*1.35 + soft*1.8) * gain * (mask != 0)
+                tint = color.astype(np.float32)
+                lit = np.minimum(255, pixels + halo[:,:,None]*tint)
+                mixed = lit + ink[:,:,None]*(np.array(core,np.float32)-lit)
+                out.paste(Image.fromarray(mixed.astype(np.uint8)), (tx,ty))
+                continue
             out.paste(Image.alpha_composite(base, layer).convert("RGB"), (tx, ty))
     return out
 
