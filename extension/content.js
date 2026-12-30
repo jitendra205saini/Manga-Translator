@@ -488,15 +488,14 @@
   }, 20000);
   function badge(img, state) {
     let el = badges.get(img);
-    if (!state) { if (el) { el.remove(); badges.delete(img); } return; }
+    if (!state || img.dataset.mtDone) { if (el) { el.remove(); badges.delete(img); } return; }
     if (!styled) {
       styled = true;
       const st = document.createElement("style");
       st.textContent = `
-        .mt-ov{position:absolute;z-index:2147483646;pointer-events:none;display:flex;justify-content:center;
-          background:rgba(0,0,0,.18);transition:background .3s}
-        .mt-ov.work{background:rgba(0,0,0,.55)}
-        .mt-ov>div{position:sticky;top:45vh;align-self:flex-start;margin-top:40px;display:flex;align-items:center;gap:10px;
+        .mt-ov{position:absolute;z-index:2147483646;pointer-events:none;display:flex;justify-content:flex-end;
+          background:transparent;overflow:hidden}
+        .mt-ov>div{align-self:flex-start;margin:8px;display:flex;align-items:center;gap:10px;
           background:rgba(20,20,20,.85);color:#fff;font:600 15px/1.2 system-ui,sans-serif;padding:10px 16px;border-radius:22px}
         .mt-ov i{width:18px;height:18px;border:3px solid #fff4;border-top-color:#ff9a3c;border-radius:50%;
           animation:mtspin .8s linear infinite;display:none}
@@ -508,7 +507,6 @@
       el = document.createElement("div");
       el.className = "mt-ov";
       el.innerHTML = "<div><i></i><span></span></div>";
-      document.body.appendChild(el);
       badges.set(img, el);
     }
     el.classList.toggle("work", state === "work");
@@ -518,6 +516,17 @@
     place(img, el);
   }
   function place(img, el) {
+    if (img.dataset.mtDone) { badge(img, null); return; }
+    // MangaFire scrolls the strip independently of the document. Let the
+    // numbered page carry its own status instead of copying viewport offsets.
+    if (fireImages.has(img)) {
+      const slot = img.parentNode;
+      if (!img.isConnected || !slot) { el.style.display = "none"; return; }
+      if (el.parentNode !== slot) slot.appendChild(el);
+      Object.assign(el.style, {display:"flex", inset:"0"});
+      return;
+    }
+    if (el.parentNode !== document.body) document.body.appendChild(el);
     const r = img.getBoundingClientRect();
     if (!img.isConnected || !r.width) { el.style.display = "none"; return; }
     Object.assign(el.style, { display: "flex", left: r.left + scrollX + "px", top: r.top + scrollY + "px",
@@ -527,7 +536,7 @@
   const placeAll = () => {
     if (!raf) raf = requestAnimationFrame(() => { raf = 0; badges.forEach((el, img) => place(img, el)); });
   };
-  addEventListener("scroll", placeAll, { passive: true });
+  addEventListener("scroll", placeAll, { passive: true, capture: true });
   addEventListener("resize", placeAll);
   setInterval(placeAll, 1000);  // lazy images load hone se layout khisakta hai
 
@@ -919,7 +928,7 @@
       }
       retryLater(img);
     } finally {
-      if (id === generation && (ok || !on)) badge(img, null);
+      if (id === generation && (ok || !on || img.dataset.mtDone)) badge(img, null);
       await before;
     }
   }

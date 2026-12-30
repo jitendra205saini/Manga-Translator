@@ -22,7 +22,8 @@ function reader(send, probe = () => ({cached:false})) {
     report(img, state) { if (state) badges.set(img, state); else badges.delete(img); }
   };
   const code = fs.readFileSync("extension/content.js", "utf8").replace(/\}\)\(\);\s*$/, `
-    on = true; badge = report; canvasBase64 = () => "png"; stack = (img,dir) => img.stack?.[dir] || [];
+    on = true; window.statusUI = {badge, badges, fireImages, place, restore: () => {badge = window.statusUI.badge;}};
+    badge = report; canvasBase64 = () => "png"; stack = (img,dir) => img.stack?.[dir] || [];
     window.scan = scan;
     window.runEdgeWhileBusy = () => { active++; try { checkEdges(); } finally { active--; } };
     const prefetch = prefetchNext;
@@ -40,6 +41,27 @@ function reader(send, probe = () => ({cached:false})) {
   return { ...ctx.window.api, scan:ctx.window.scan, ctx, timers, badges, shown, image };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test("MangaFire status stays in its scrolling slot and cannot cover completed pages", () => {
+  const r = reader(() => null), ui = r.ctx.window.statusUI;
+  ui.restore();
+  const img = r.image(1);
+  const slot = {appendChild(el) { el.parentNode = this; }};
+  img.parentNode = slot;
+  ui.fireImages.add(img);
+  r.doc.documentElement = {appendChild() {}};
+  r.doc.createElement = () => ({style:{},classList:{toggle(){}},querySelector:()=>({}),
+    remove() { this.parentNode = null; }});
+  ui.badge(img, "work");
+  const el = ui.badges.get(img);
+  assert.equal(el.parentNode, slot);
+  assert.equal(el.style.inset, "0");
+  img.dataset.mtDone = "1";
+  ui.place(img, el);
+  assert.equal(el.parentNode, null);
+  ui.badge(img, "work");
+  assert.equal(ui.badges.size, 0);
+});
 
 test("a late neighbour triggers seam repair during chapter translation", async () => {
   const calls = [];
