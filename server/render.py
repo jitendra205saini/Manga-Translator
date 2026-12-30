@@ -333,7 +333,10 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False, weigh
             offsets = (0, -step, step) if area is not None and step else (0,)
             if alternate is not None:
                 extra = alternate - total // 2 - mid
-                offsets = (extra,) + tuple(o for o in offsets if o != extra)
+                # The widest rows of a divided oval sit next to the divider.
+                # Try both ends of that band as well as its midpoint.
+                offsets = tuple(dict.fromkeys((extra, int(end)-total-mid,
+                                                int(start)-mid, *offsets)))
             for offset in offsets:
                 y = mid + offset
                 if y < 0 or y + total > h:
@@ -512,6 +515,19 @@ def _erase(arr, ebox, m, bg, around=None):
     if inside is not None:
         m = m & inside
     m = _drop_edge_blobs(m)
+    if around is not None:
+        l,t,r,b = around
+        x,y,u,v = ebox
+        if (r-l)*(b-t) > 3*(u-x)*(v-y):
+            # An oval outline may cross two sides of a text-box corner.
+            # Check undilated pixels so nearby letters don't join the outline.
+            gray = cv2.cvtColor(arr[y:v,x:u], cv2.COLOR_RGB2GRAY)
+            ink = (np.abs(gray.astype(np.int16)-int(luminance(bg))) > 55).astype(np.uint8)
+            _, labels = cv2.connectedComponents(ink)
+            crossing = np.intersect1d(labels[[0,-1],:], labels[:,[0,-1]])
+            if np.any(crossing):
+                border = np.isin(labels, crossing[crossing != 0]).astype(np.uint8)
+                m = m & (1 - cv2.dilate(border, None, iterations=2))
     arr[ebox[1]:ebox[3], ebox[0]:ebox[2]][m.astype(bool)] = bg
 
 
@@ -531,7 +547,7 @@ def _drop_edge_blobs(m):
     return m
 
 
-def _bubble_shape(arr, bbox, bg):
+def _bubble_shape(arr, bbox, bg, text_box=None):
     """Bubble ki asli shape (chaukor, tircha, jude bubble ka apna hissa): bubble rang ka sabse bada
     hissa jo beech mein hai, chhed (text) bhar ke. bbox ke size ka 0/1 mask, ya None."""
     bx0, by0, bx1, by1 = bbox
@@ -540,6 +556,29 @@ def _bubble_shape(arr, bbox, bg):
         return None
     gray = cv2.cvtColor(bub, cv2.COLOR_RGB2GRAY).astype(np.int16)
     same = (np.abs(gray - int(luminance(bg))) < 45).astype(np.uint8)
+    # In a loose detection the largest white region may be the gutter.
+    # Seal narrow outline gaps and follow the OCR centre instead.
+    if text_box is not None:
+        x,y,r,b = text_box
+        h,w = same.shape
+        cx,cy = (x+r)//2-bx0, (y+b)//2-by0
+        if (0 <= cx < w and 0 <= cy < h and w*h > 3*(r-x)*(b-y)
+                and min(r-x,b-y) >= 16):
+            for gap in (3, 7, 14):
+                core = cv2.erode(same, None, iterations=gap)
+                if not core[cy,cx]:
+                    break
+                _, labels, stats, _ = cv2.connectedComponentsWithStats(core, connectivity=4)
+                k = labels[cy,cx]
+                l,t,cw,ch,_ = stats[k]
+                if (l > 0 and t > 0 and l+cw < w and t+ch < h
+                        and cw >= .75*(r-x) and ch >= .75*(b-y)):
+                    contours, _ = cv2.findContours((labels == k).astype(np.uint8),
+                                                    cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                    inside = np.zeros_like(same)
+                    cv2.drawContours(inside, contours, -1, 1, -1)
+                    if inside[max(0,y-by0):b-by0,max(0,x-bx0):r-bx0].sum() >= .65*(r-x)*(b-y):
+                        return inside
     n, lab = cv2.connectedComponents(same, connectivity=4)
     if n < 2:
         return None
@@ -603,7 +642,7 @@ def erase_ml(img, groups, ready_sounds=None):
             m = inpaint.text_mask(arr, ebox, grow=3)
             if m is not None:
                 _erase(arr, ebox, m, bg, around=g["bbox"])
-            shape = _bubble_shape(arr, g["bbox"], bg)
+            shape = _bubble_shape(arr, g["bbox"], bg, g["box"])
             if shape is not None:
                 # tight text box ke bahar bache letter ke tukde: bubble ke andar, text ke paas ke gehre pixel bhi mitao
                 gr = int(max(6, g["thickness"] * 1.2))
@@ -711,6 +750,10 @@ def _split_shared(plans, groups):
         for b in others:
             keep &= own <= _box_dist(b, ox, oy, w, h)
         new = (mask.astype(bool) & keep).astype(mask.dtype)
+        for j, (left, top, right, bottom) in enumerate(boxes):
+            if (j != i and groups[j].get("kind") == "free" and left < ox+w
+                    and right > ox and top < oy+h and bottom > oy):
+                new[max(0,top-oy-4):bottom-oy+4, max(0,left-ox-4):right-ox+4] = 0
         if new.sum() >= 0.15 * max(1, mask.sum()):  # bahut chhota bacha to purana hi (galat baantne se bachav)
             plans[i] = (kind, ebox, new, ox, oy, bg, thick)
 

@@ -13,6 +13,28 @@ from PIL import Image, ImageDraw
 
 
 class Rendering(unittest.TestCase):
+    def test_loose_bubble_ignores_white_gutter_and_reserves_aside(self):
+        arr = np.full((400,500,3), 255, np.uint8)
+        r.cv2.ellipse(arr, (150,125), (108,80), 0, 0, 360, (0,0,0), 3)
+        bbox = (0,0,500,400)
+        box = (72,70,228,180)
+        mask = r._bubble_shape(arr, bbox, (255,255,255), box)
+        self.assertTrue(mask[125,150])
+        self.assertFalse(mask[125,330])
+        plans = [("mask",box,mask,0,0,None,25)]
+        r._split_shared(plans, [dict(kind="bubble",box=box),
+                                dict(kind="free",box=(160,160,300,220))])
+        self.assertFalse(plans[0][2][160:220,160:300].any())
+
+    def test_erase_preserves_outline_crossing_corner(self):
+        arr = np.full((320,320,3), 255, np.uint8)
+        r.cv2.line(arr,(40,110),(110,40),(0,0,0),2)
+        arr[100:120,100:120] = 0
+        r._erase(arr,(60,60,160,160),(arr[60:160,60:160,0]==0).astype(np.uint8),
+                 (255,255,255),around=(0,0,320,320))
+        self.assertEqual(arr[75,75,0], 0)
+        self.assertEqual(arr[110,110,0], 255)
+
     def test_ready_sound_is_reused_only_for_matching_text(self):
         image = Image.new("RGB", (220, 150), "white")
         group = dict(kind="free", box=(20,20,200,130), thickness=24)
