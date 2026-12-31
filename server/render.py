@@ -638,6 +638,10 @@ def erase_ml(img, groups, ready_sounds=None):
             # lagbhag safed (rang nahi) = pura safed; halka peela / gulabi bubble apne rang mein hi bharo
             chroma = max(bbg) - min(bbg)
             bg = (255, 255, 255) if luminance(bbg) > 200 and chroma < 14 else bbg
+            sample = _bubble_glow(orig, g) if max(bg) <= 110 else None
+            if sample:
+                (_, _, radius, distance), bg = sample
+                arr[y0:y1,x0:x1][distance <= 2*radius] = bg
             # text pixels mitao (bubble outline bachi rahe: sirf text box ke andar)
             m = inpaint.text_mask(arr, ebox, grow=3)
             if m is not None:
@@ -1726,7 +1730,23 @@ def _gradient_title(orig, groups, i, text, erased=None):
     return panel, (x-20, y-20)
 
 
-def render_ml(img, groups, texts, pre=None, review=None):
+def _bubble_glow(orig, group):
+    """Sample the dark floor separately from the halo around the letters."""
+    if group.get("kind") != "bubble" or not group.get("bbox"):
+        return None
+    x,y,r,b = group["box"]
+    l,t,u,v = group["bbox"]
+    if (u-l)*(v-t) > 750000 or x >= r or y >= b:
+        return None
+    region = orig[t:v:4,l:u:4]
+    if not region.size or (region.max(axis=2) < 55).mean() < .20:
+        return None
+    floor = tuple(np.percentile(region.reshape(-1,3), 7, axis=0).astype(int).tolist())
+    glow = _dialogue_glow(orig[y:b,x:r], floor)
+    return (glow, floor) if glow is not None else None
+
+
+def render_ml(img, groups, texts, pre=None, review=None, glow_hits=None):
     if not any(split_style(t or "")[1].replace("\x01", "").strip() for t in texts):
         return img.copy()
     orig, arr, plans = pre if pre is not None else erase_ml(img, groups)
@@ -1850,12 +1870,15 @@ def render_ml(img, groups, texts, pre=None, review=None):
                 _style.reset(token)
             continue
         glow = None
-        if (kind == "mask" and not rows and not sfx and not angle and not sigma
-                and max(bg) <= 35 and mask.size <= 750000):
+        if (kind == "mask" and not name and not sfx and not sigma
+                and max(bg) <= 90 and mask.size <= 750000):
             gx, gy, gr, gb = tb
-            glow = _dialogue_glow(orig[gy:gb,gx:gr], bg)
-            if glow is not None:
+            sample = _bubble_glow(orig, groups[i])
+            if sample is not None:
+                glow, bg = sample
                 fgc = glow[0]
+                if abs(angle) > 25 and (gy == 0 or gb == H):
+                    angle = 0
         layer = None
         if sigma or angle or glow is not None:
             # Bound intermediate buffers by the lettering, even on tall strips.
@@ -1954,6 +1977,8 @@ def render_ml(img, groups, texts, pre=None, review=None):
                 lit = np.minimum(255, pixels + halo[:,:,None]*tint)
                 mixed = lit + ink[:,:,None]*(np.array(core,np.float32)-lit)
                 out.paste(Image.fromarray(mixed.astype(np.uint8)), (tx,ty))
+                if glow_hits is not None:
+                    glow_hits.add(i)
                 continue
             out.paste(Image.alpha_composite(base, layer).convert("RGB"), (tx, ty))
     return out

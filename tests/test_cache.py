@@ -373,6 +373,32 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
                 item = tr._edit_sync("p_review", page["revision"], {})["lines"][0]
                 self.assertEqual(item, {"source": "Wait here", "hi": value})
 
+    async def test_old_glow_page_uses_saved_original_and_hindi_once(self):
+        import render
+        import llm
+        from PIL import ImageDraw
+        groups = [dict(box=(40,30,200,120), bbox=(0,0,240,150), kind="bubble",
+                       text="WAIT", thickness=24)]
+        with patch.multiple(tr, llm=llm, render_ml=render.render_ml, erase_ml=render.erase_ml):
+            for color in ("black", (17,95,60)):
+                img = Image.new("RGB", (240,150), "black")
+                draw = ImageDraw.Draw(img)
+                for x in (62,98,134,170):
+                    draw.rectangle((x-5,45,x+9,104), fill=color)
+                    draw.rectangle((x,50,x+4,99), fill="white")
+                with patch.object(render, "_bubble_glow", return_value=None):
+                    old = tr._render_page(img, groups, ["रुको!"], render.erase_ml(img, groups),
+                                          "en", "gemini", 240,150,0,0,0,0, editing=True)
+                old["_editor"].pop("glow_version")
+                key = "p_glow"
+                self.assertTrue(tr._disk_put(key, old))
+                page = tr._read_pixel_page(key)
+                self.assertEqual(page["image"] != old["image"], color != "black")
+                saved = tr._disk_get(key, editing=True)
+                self.assertEqual(saved["_editor"]["lines"], ["रुको!"])
+                self.assertEqual(tr._restore_editor_image(saved).tobytes(), img.tobytes())
+                self.assertEqual(tr._read_pixel_page(key)["revision"], page["revision"])
+
     async def test_edit_roundtrip_preserves_art_style_and_cache_aliases(self):
         import render
         import llm

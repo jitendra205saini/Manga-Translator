@@ -573,6 +573,73 @@ def _url_key(url, lang_choice):
     return "u" + hashlib.md5(url.encode("utf-8", "ignore")).hexdigest() + "_" + lang_choice + "_" + CACHE_VERSION
 
 
+def _refresh_glow(page):
+    """Refresh old bubble pixels from the saved original without OCR or a provider."""
+    import numpy as np
+    from render import _bubble_glow
+    e = page["_editor"]
+    w,h,top,*_ = e["geometry"]
+    bubbles_only = all(g.get("kind") == "bubble" and g.get("bbox") for g in e["groups"])
+    pairs = [(g,s) for g,s in zip(e["groups"], e["lines"])
+             if s and "\x01" not in s and g.get("bbox") and
+             (bubbles_only or top <= g["bbox"][1] < g["bbox"][3] <= top+h)]
+    if not pairs:
+        return None
+    src = _restore_editor_image(page)
+    orig = np.asarray(src)
+    pairs = [(g,s) for g,s in pairs if _bubble_glow(orig, g) is not None]
+    if not pairs:
+        return None
+    if bubbles_only:
+        hits = set()
+        refreshed = _render_page(src, e["groups"], e["lines"], erase_ml(src, e["groups"]),
+                                 page["lang"], page["provider"], *e["geometry"], editing=True,
+                                 glow_hits=hits)
+        if (not hits or refreshed["_editor"]["lines"] != e["lines"] or
+                any("Text did not fit" in reasons for reasons in refreshed["_editor"]["review"].values())):
+            return None
+        result = dict(page)
+        result.pop("spill", None)
+        result.pop("ctx", None)
+        result.update(refreshed)
+        result["_editor"] = {**e, **refreshed["_editor"], "marks": e["marks"]}
+        return result
+    groups, lines = map(list, zip(*pairs))
+    pre = erase_ml(src, groups)
+    hits = set()
+    rendered = render_ml(src, groups, lines, pre=pre, glow_hits=hits)
+    if not hits:
+        return None
+    base = Image.open(io.BytesIO(base64.b64decode(page["image"]))).convert("RGB")
+    for i in hits:
+        _,_,mask,x,y,*_ = pre[2][i]
+        region = (x,y,x+mask.shape[1],y+mask.shape[0])
+        base.paste(rendered.crop(region), (x,y-top), Image.fromarray((mask != 0).astype("uint8")*255))
+    original = src.crop((0,top,w,top+h))
+    r,g,b = ImageChops.difference(original, base).split()
+    changed = ImageChops.lighter(ImageChops.lighter(r,g),b).point(lambda v: 255 if v else 0)
+    undo = src.copy()
+    undo.paste((0,0,0), (0,top,w,top+h), ImageChops.invert(changed))
+    editor = dict(e, glow_version=1, undo=_b64png(undo), mask=_b64png(changed.convert("1")))
+    return dict(page, image=_b64png(base), revision=os.urandom(12).hex(), _editor=editor)
+
+
+def _read_pixel_page(key):
+    page = _disk_get(key, editing=True)
+    if not page:
+        return page
+    editor = page.get("_editor") or {}
+    if editor.get("groups") and not editor.get("glow_version"):
+        try:
+            updated = _refresh_glow(page)
+            if updated and _disk_put(key, updated):
+                page = updated
+        except Exception as exc:
+            print("[glow] kept saved translation:", type(exc).__name__)
+    page.pop("_editor", None)
+    return page
+
+
 async def _read_page(key):
     # Resolve URL pointers through the same memory cache as pixel requests.
     if key.startswith("u"):
@@ -584,6 +651,9 @@ async def _read_page(key):
             disk = await _cached(target)
         elif disk:
             disk.pop("_editor", None)
+    elif key.startswith("p_"):
+        async with _write_lock(key):
+            disk = await asyncio.to_thread(_read_pixel_page, key)
     else:
         disk = await asyncio.to_thread(_disk_get, key)
     if key in _cache:
@@ -1480,9 +1550,9 @@ def _review_dialogue(groups, hindi, rows, pre, out, original=None):
 
 
 def _render_page(img, groups, hindi, pre, lang, provider, own_w, own_h, L, R, n_prev, n_next,
-                 editing=False):
+                 editing=False, glow_hits=None):
     rows = {}
-    out = render_ml(img, groups, hindi, pre, review=rows)
+    out = render_ml(img, groups, hindi, pre, review=rows, glow_hits=glow_hits)
     can_edit = pre is not None and provider != "skip"
     try:
         review = _review_dialogue(groups, hindi, rows, pre, out, img) if can_edit else {}
@@ -1526,6 +1596,7 @@ def _render_page(img, groups, hindi, pre, lang, provider, own_w, own_h, L, R, n_
         if R:
             undo.paste(img.crop((0, L + own_h, own_w, img.height)), (0, L + own_h))
         result["_editor"] = {
+            "glow_version": 1,
             "review": review,
             "groups": [dict(kind=g["kind"], text=str(g.get("text") or "")[:500],
                             confirmed_sound=bool(g.get("confirmed_sound")),
