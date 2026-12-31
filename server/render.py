@@ -562,14 +562,18 @@ def _bubble_shape(arr, bbox, bg, text_box=None):
         x,y,r,b = text_box
         h,w = same.shape
         cx,cy = (x+r)//2-bx0, (y+b)//2-by0
-        if (0 <= cx < w and 0 <= cy < h and w*h > 3*(r-x)*(b-y)
+        if (0 <= cx < w and 0 <= cy < h and w*h > 2*(r-x)*(b-y)
                 and min(r-x,b-y) >= 16):
+            roi = np.s_[max(0,y-by0):b-by0, max(0,x-bx0):r-bx0]
             for gap in (3, 7, 14):
                 core = cv2.erode(same, None, iterations=gap)
-                if not core[cy,cx]:
-                    break
                 _, labels, stats, _ = cv2.connectedComponentsWithStats(core, connectivity=4)
-                k = labels[cy,cx]
+                # A leftover letter or the gutter can cover the centre pixel.
+                # Choose the component supporting most of the source lettering.
+                votes = np.bincount(labels[roi].ravel())
+                if len(votes) < 2:
+                    break
+                k = 1 + int(votes[1:].argmax())
                 l,t,cw,ch,_ = stats[k]
                 if (l > 0 and t > 0 and l+cw < w and t+ch < h
                         and cw >= .75*(r-x) and ch >= .75*(b-y)):
@@ -577,7 +581,7 @@ def _bubble_shape(arr, bbox, bg, text_box=None):
                                                     cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
                     inside = np.zeros_like(same)
                     cv2.drawContours(inside, contours, -1, 1, -1)
-                    if inside[max(0,y-by0):b-by0,max(0,x-bx0):r-bx0].sum() >= .65*(r-x)*(b-y):
+                    if inside[roi].sum() >= .65*(r-x)*(b-y):
                         return inside
     n, lab = cv2.connectedComponents(same, connectivity=4)
     if n < 2:

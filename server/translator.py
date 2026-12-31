@@ -527,7 +527,9 @@ def _atomic_write(key, result):
                     stream.write(payload)
             else:
                 f.write(payload)
-        os.replace(tmp, path)
+        from cache_tools import write_lock
+        with write_lock:
+            os.replace(tmp, path)
         tmp = None
     finally:
         if tmp:

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Translation cache · Manga Translator</title>
+<style>
+*{box-sizing:border-box}body{background:#131519;color:#f7f3eb;font:16px/1.55 system-ui;margin:0}
+main{width:min(92%,620px);margin:7vh auto}a,strong{color:#ffb06a}h1{letter-spacing:-.04em;margin-bottom:0}
+section{background:#1e2127;border:1px solid #373b46;border-radius:16px;padding:22px;margin:20px 0}
+p,small{color:#c0c4ce}form,div{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
+label{flex:1;min-width:120px}input,button{border-radius:8px;padding:10px;font:inherit}
+input{width:100%;background:#111318;border:1px solid #525865;color:white;margin-top:6px}
+button{background:#ffb06a;border:none;font-weight:650;cursor:pointer}button:disabled{opacity:.45}
+#erase{background:#ff867e}#result{font-weight:650}#warning{color:#ffa29c}
+main{max-width:920px;width:min(92%,920px);margin:4vh auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:16px}
+.grid section{margin:0}h2{font-size:18px;margin:0 0 14px}
+.metrics{justify-content:space-between;align-items:center}.metrics strong{display:block;font-size:clamp(22px,4vw,32px)}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:right;padding:7px 0;border-top:1px solid #373b46}
+th:first-child,td:first-child{text-align:left}th{color:#bbbdc7;font-weight:500}
+td,output{font-variant-numeric:tabular-nums}progress{width:100%;accent-color:#ffb06a}
+#details,#remaining{display:block;margin:8px 0}#receipt{color:#9ce0bf}
+</style>
+<main>
+<a href="/library">← Offline library</a>
+<h1>Translation cache</h1>
+<section>
+<div class="metrics">
+<span>Cache size<strong id="total">Checking…</strong></span>
+<span>Total files<strong id="files">—</strong></span>
+<span>Disk free<strong id="free">—</strong></span>
+<button id="refresh">Refresh</button>
+</div>
+<progress id="disk" aria-label="Disk used"></progress>
+<small id="capacity"></small>
+<small id="details"></small>
+<small id="dates"></small>
+</section>
+<p id="receipt" role="status"></p>
+<div class="grid">
+<section><h2>Last updated</h2><table id="ages"></table></section>
+<section><h2>File types</h2><table id="types"></table>
+<small>Counts include page variants and URL lookups. Saved offline chapters are separate.</small></section>
+</div>
+<section>
+<h2>Choose cache to remove</h2>
+<form id="range">
+<label>From days ago<input id="young" type="number" min="0" max="36500" required value="30"></label>
+<label>To days ago<input id="old" type="number" min="0" max="36500" placeholder="No limit"></label>
+<button>Preview</button>
+</form>
+<p>Both days included, based on when each file was last updated. 0 means today. Leave the second field empty for all older files.</p>
+<div><button data-days="7">7+ days</button><button data-days="30">30+ days</button><button data-days="90">90+ days</button></div>
+<p id="result" role="status"></p>
+<small id="remaining"></small>
+<div id="actions" style="display:none"><button id="erase">Delete permanently</button></div>
+<p id="warning">Skips the Recycle Bin. Cached translations and edits in this range will be lost. Reopening pages may use translation credits.</p>
+<small>Saved offline chapters, settings and AI models stay on your PC.</small>
+</section>
+</main>
+<script>
+const el=id=>document.getElementById(id),form=el('range'),young=el('young'),old=el('old');
+let plan;
+function format(n){
+  const i=Math.min(4,Math.floor(Math.log10(Math.max(n,1))/3));
+  return (n/1000**i).toLocaleString(undefined,{maximumFractionDigits:2})+' '+['B','KB','MB','GB','TB'][i];
+}
+function reset(){plan=null;el('actions').style.display='none';el('result').textContent='';el('remaining').textContent='';}
+function summary(p){
+  const number=n=>n.toLocaleString(), date=t=>t===null?'—':new Date(t*1000).toLocaleString();
+  el('total').textContent=format(p.total);
+  el('files').textContent=number(p.files);
+  el('free').textContent=format(p.free);
+  el('disk').value=1-p.free/p.capacity;
+  el('capacity').textContent=format(p.capacity-p.free)+' used of '+format(p.capacity)+' · Cache uses '+(100*p.total/p.capacity).toFixed(2)+'% of disk capacity';
+  el('details').textContent=number(p.total)+' bytes · Average '+format(p.files?p.total/p.files:0)+' · Largest '+format(p.largest)+' · Checked '+new Date().toLocaleTimeString();
+  el('dates').textContent='Oldest update '+date(p.oldest)+' · Latest '+date(p.newest);
+  for(const id of ['ages','types']){
+    const table=el(id);
+    table.replaceChildren();
+    const head=table.insertRow();
+    for(const label of [id==='ages'?'Age':'Type','Files','Size'])head.appendChild(document.createElement('th')).textContent=label;
+    for(const [label,[count,bytes]] of Object.entries(p[id])){
+      const row=table.insertRow();
+      for(const value of [label,number(count),format(bytes)])row.insertCell().textContent=value;
+    }
+  }
+  el('remaining').textContent='Estimated cache after deletion · '+number(p.files-p.count)+' files · '+format(p.total-p.bytes);
+}
+function busy(value){document.querySelectorAll('button,input').forEach(x=>x.disabled=value);}
+async function post(path,body){
+  const res=await fetch('/library/cache/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(!res.ok)throw Error();
+  return res.json();
+}
+async function preview(){
+  reset();
+  const youngest=young.valueAsNumber,oldest=old.value===''?null:old.valueAsNumber;
+  if(oldest!==null&&oldest<youngest){el('result').textContent='The second day must be at least the first.';return;}
+  busy(true);el('result').textContent='Checking files…';
+  try{
+    plan=await post('preview',{youngest,oldest});
+    summary(plan);
+    el('result').textContent=plan.count.toLocaleString()+' files · '+format(plan.bytes)+' selected';
+    if(plan.count)el('actions').style.display='flex';
+  }catch{el('result').textContent='Cannot read cache. Check the server and preview again.';el('total').textContent='Unavailable';}
+  finally{busy(false);}
+}
+form.oninput=reset;
+el('refresh').onclick=()=>form.requestSubmit();
+form.onsubmit=e=>{e.preventDefault();preview();};
+document.querySelectorAll('[data-days]').forEach(b=>b.onclick=()=>{young.value=b.dataset.days;old.value='';preview();});
+el('erase').onclick=async()=>{
+  if(!plan||!confirm('Permanently delete '+plan.count+' files ('+format(plan.bytes)+')? This skips the Recycle Bin and cannot be undone.'))return;
+  const token=plan.token;reset();busy(true);el('receipt').textContent='Deleting…';
+  try{
+    const r=await post('delete',{token});
+    el('receipt').textContent='Deleted '+r.count+' files ('+format(r.bytes)+'). Skipped '+r.skipped+' changed or unavailable files.';
+    await preview();
+  }catch{el('receipt').textContent='Could not confirm deletion. Preview again to check the remaining files.';}
+  finally{busy(false);}
+};
+preview();
+</script></html>

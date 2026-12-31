@@ -19,6 +19,7 @@ import llm
 import mangaocr
 import translator
 import library
+import cache_tools
 
 
 def _warm_one(name, prepare):
@@ -72,6 +73,7 @@ async def lifespan(app):
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(library.router)
+app.include_router(cache_tools.router)
 # sirf apna browser extension aur apna /setup page: koi website tumhara AI quota use na kar sake
 ALLOWED_ORIGIN = r"^(moz-extension|chrome-extension)://[^/]+$|^http://(127\.0\.0\.1|localhost):47391$"
 app.add_middleware(CORSMiddleware, allow_origin_regex=ALLOWED_ORIGIN, allow_methods=["*"], allow_headers=["*"])

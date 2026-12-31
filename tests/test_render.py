@@ -13,6 +13,23 @@ from PIL import Image, ImageDraw
 
 
 class Rendering(unittest.TestCase):
+    def test_broken_outline_with_ink_at_center_keeps_hindi_inside(self):
+        for bg, ink in ((255, 0), (0, 255)):
+            arr = np.full((200,300,3), bg, np.uint8)
+            r.cv2.ellipse(arr, (120,95), (94,72), 0, 3, 357, (ink,)*3, 2)
+            arr[90:100,115:125] = ink
+            box = (42,43,198,147)
+            mask = r._bubble_shape(arr, (0,0,300,200), (bg,)*3, box)
+            self.assertIsNotNone(mask)
+            self.assertTrue(mask[95,120])
+            canvas = Image.new("RGB", (300,200), (bg,)*3)
+            self.assertTrue(r.draw_in_mask(ImageDraw.Draw(canvas),
+                "हमने इससे भी ज़्यादा दूर का सफ़र किया है।", mask, 0, 0,
+                (ink,)*3, (bg,)*3, 30, box))
+            y,x = np.nonzero(np.asarray(canvas)[:,:,0] != bg)
+            self.assertGreater(len(x), 100)
+            self.assertTrue((((x-120)/91)**2 + ((y-95)/69)**2 < 1).all())
+
     def test_dialogue_glow_tracks_each_hue_and_skips_plain_white(self):
         for rgb in ((84,72,31), (34,22,88), (17,95,60)):
             patch = np.zeros((90,160,3), np.uint8)
