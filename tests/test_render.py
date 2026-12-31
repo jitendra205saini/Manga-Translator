@@ -13,6 +13,18 @@ from PIL import Image, ImageDraw
 
 
 class Rendering(unittest.TestCase):
+    def test_adjacent_lobe_does_not_steal_dialogue(self):
+        mask = np.zeros((150,360), np.uint8)
+        r.cv2.ellipse(mask,(75,75),(71,65),0,0,360,1,-1)
+        r.cv2.ellipse(mask,(251,75),(103,72),0,0,360,1,-1)
+        mask[73:77,140:155] = 1
+        image = Image.new("RGB", (360,150), "white")
+        self.assertTrue(r.draw_in_mask(ImageDraw.Draw(image), "तुम यहाँ कैसे आए?",
+                                      mask,0,0,"black","white",24,(20,40,127,110)))
+        ink = np.asarray(image)[:,:,0] < 255
+        self.assertGreater(ink.sum(),100)
+        self.assertFalse(ink[:,146:].any())
+
     def test_broken_outline_with_ink_at_center_keeps_hindi_inside(self):
         for bg, ink in ((255, 0), (0, 255)):
             arr = np.full((200,300,3), bg, np.uint8)

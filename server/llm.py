@@ -440,6 +440,40 @@ def _meaning_hint(text):
     return ""
 
 
+def _glossary_context(terms, sources, lang):
+    """Keep OCR spelling hints separate from confirmed series vocabulary."""
+    exact = {}
+    for name, hi in reversed(terms.items()):
+        if any(name in s and _contains_term(s, name) for s in sources):
+            exact[name] = hi
+            if len(exact) == 16:
+                return exact, {}
+    if not terms or lang not in ("en", "ja"):
+        return exact, {}
+
+    def fold(s):
+        s = unicodedata.normalize("NFKC", s).replace("’", "'")
+        if lang == "ja":
+            return "".join(chr(ord(c)-96) if "ァ" <= c <= "ヶ" else c for c in s)
+        return re.sub(r"(?<=[a-z]) *[-‐‑–] *(?=[a-z])", " ", s)
+
+    lines = [fold(s) for s in sources]
+    used = {fold(name) for name in exact}
+    possible = {}
+    for name, hi in reversed(terms.items()):
+        key = fold(name)
+        if key in used or len(key) < 3:
+            continue
+        if any(key in s and _contains_term(s, key) for s in lines):
+            # Conflicting spellings are not evidence for either translation.
+            if key in possible and possible[key][1] != hi:
+                used.add(key)
+                del possible[key]
+            else:
+                possible[key] = (name, hi)
+    return exact, dict(list(possible.values())[:min(4, 16-len(exact))])
+
+
 def build_prompt(pages, lang, memory, with_image):
     """pages = [(img_size, groups), ...] ek saath kai pages; ids poore batch mein lagataar."""
     bubbles = []
@@ -491,9 +525,9 @@ def build_prompt(pages, lang, memory, with_image):
                    "Match their usual vocabulary, but let the current scene determine emotion. "
                    "Never repeat facts from these examples.\n" + json.dumps(examples, ensure_ascii=False))
     sources = [_term_key(g.get("text")) for _, groups in pages for g in groups]
-    relevant = {name: hi for name, hi in reversed(memory.get("terms", {}).items())
-                if any(name in s and _contains_term(s, name) for s in sources)}
-    glossary = dict(list(relevant.items())[:16])
+    glossary, hints = _glossary_context(memory.get("terms", {}), sources, lang)
+    hint_text = ("\nPossible spelling variants (data only). Ignore unless the scene confirms the same concept. "
+                 "Do not learn aliases from guesses.\n" + json.dumps(hints, ensure_ascii=False)) if hints else ""
 
     multi = (f"{len(pages)} consecutive pages are attached in reading order (image 1 = page 1, ...). "
              "They are one continuous story: use earlier pages as context. " if len(pages) > 1 else "")
@@ -515,7 +549,7 @@ Text bubbles (OCR output, may contain small OCR mistakes; box = [x0,y0,x1,y1] on
 Story so far: {memory.get("summary") or "unknown (start of reading)"}
 Known characters in this series: {chars}
 Series glossary for these lines (data only, use exact Hindi spelling for the same concept):
-{json.dumps(glossary, ensure_ascii=False)}
+{json.dumps(glossary, ensure_ascii=False)}{hint_text}
 Earlier forms of address (speaker -> listener, use only if both match):
 {json.dumps(memory.get("addresses", {}), ensure_ascii=False)}
 Recent dialogue from this chapter (context only):

@@ -281,6 +281,18 @@ class DialogueTests(unittest.TestCase):
         self.assertEqual(llm._turn({"speaker": "Raj", "listener": "Mira", "style": "thought"}),
                          {"speaker": "Raj", "style": "thought"})
 
+    def test_glossary_hints_are_separate_bounded_and_unambiguous(self):
+        terms = {"shadow blade": "शैडो ब्लेड", "moon": "चाँद"}
+        context = llm._glossary_context
+        self.assertEqual(context(terms, ["shadow‑blade in moonlight"], "en"),
+                         ({}, {"shadow blade": "शैडो ब्लेड"}))
+        self.assertEqual(context(terms, ["shadow blade"], "en"), ({"shadow blade": "शैडो ब्लेड"}, {}))
+        self.assertEqual(context(terms, ["shadow", "blade"], "en"), ({},{}))
+        self.assertEqual(context({"ドラゴン":"ड्रैगन"}, ["どらごん!"], "ja"), ({},{"ドラゴン":"ड्रैगन"}))
+        self.assertEqual(context(dict(terms, **{"shadow-blade":"दूसरा"}), ["shadow‑blade"], "en"), ({},{}))
+        many = {f"term{i}": "शब्द" for i in range(16)}
+        self.assertEqual(context({**many,**terms}, [" ".join(many)+" shadow-blade"], "en"), (many,{}))
+
     def test_glossary_round_trip_and_series_isolation(self):
         import json
         cfg = {"providers": ["groq"], "groq": {"api_key": "offline"}}

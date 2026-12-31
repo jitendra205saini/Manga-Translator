@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.16.5-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.16.6-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.hinglish.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.hinglish.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -47,6 +47,8 @@ Pehle do examples mein dard ki awaaz hai. Teesre mein HUG bubble ke bahar likha 
 **Development code mein watermark check.** [Saved webtoon strip](docs/webtoon-en.jpg) mein ship ke neeche site ke logo par galti se “धड़ाम!” likh gaya tha. Naye filter ne logo ko translation se bahar rakha aur saare 8 detected dialogue groups bachaye. [Purane output](docs/webtoon-hi.jpg) mein galti dekh sakte ho. [Filter kaise kaam karta hai](docs/ARCHITECTURE.md#sound-effects-and-site-credits).
 
 ### 2. Aadha bubble ek image mein, aadha agli mein
+
+**v2.16.6** — Jude hue bubbles mein Hindi text original dialogue ki jagah follow karta hai. Chhoti last line ko dobara fit kar sakta hai. Glossary mein possible spellings aur exact matches alag hain. Neeche references mein Webtoon Translator aur Manga Reader ke ideas ki details hain.
 
 **v2.16.5** — Extension ya offline library se **Manage translation cache** kholen. Disk space, file count aur age ke hisaab se cache size dekhen. Last update se din chunen aur preview dekhen. Permanent delete se selected translations aur edits Recycle Bin mein nahi jaate. Offline chapters safe rehte hain. Bubble ki outline mein gap ya bache hue letters hon to bhi text fitting improve hui hai.
 
@@ -299,6 +301,8 @@ Neeche design references, actual dependencies aur research mein compare kiye alt
 
 | Project | Kya dekha | Hamare project mein iska use |
 |---|---|---|
+| [Webtoon Translator](https://github.com/surya758/webtoon-translator/blob/main/src/render.js) | Original text ki jagah se bubble pehchanna aur compact layout chunna | `server/render.py` mein patla connection alag hone par original dialogue wala hissa chunta hai. Aakhri line mein akela chhota word ho toh do chhote font sizes tak try karta hai. Poora text kam lines mein fit hone par hi layout badalta hai. |
+| [Manga Reader](https://github.com/deckyfx/manga-reader) · [glossary-related.ts](https://github.com/deckyfx/manga-reader/blob/HEAD/server/src/services/glossary-related.ts) | Exact aur possible glossary matches alag rakhna | `server/llm.py` mein English punctuation aur Japanese kana ke liye 16 terms ke andar 4 tak optional hints milte hain. Conflicting hints skip hote hain. Dono features ka code humne alag se likha hai. |
 | [Warp.js](https://github.com/benjamminf/warpjs) | Text ki shape badalne ka idea | OpenCV renderer original SFX ka jhukaav dekhkar poore Hindi word ko matraon ke saath stretch karta hai. |
 | [SynthTIGER CurveLayout](https://github.com/clovaai/synthtiger/blob/master/synthtiger/components/layout/curve_layout.py) | Curved lettering | Renderer poore Hindi word ko ek saath modta hai taaki matraen letters ke saath rahen. |
 | [ABCNet BezierAlign](https://github.com/aim-uofa/AdelaiDet/blob/master/adet/layers/bezier_align.py) | Do curves ke beech text fit karna | OpenCV se 3–12 outlined ya 4–12 alag letter shapes ke upar aur neeche ke curves estimate hote hain. Shape clear na ho toh pehle wala stretch aur tilt rehta hai. Extra model ki zaroorat nahi hai. |

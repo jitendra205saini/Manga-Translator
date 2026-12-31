@@ -366,6 +366,20 @@ def _typeset(draw, text, area, ox, oy, w, h, fg, bg, thickness, sfx=False, weigh
         else:
             hi = size - 1
     if best:
+        # Avoid a small dangling last word when a slightly smaller complete
+        # layout saves a line. Never shrink SFX or reflow an explicit break.
+        if (area is not None and not sfx and "\n" not in text and len(best[2]) >= 3
+                and len(best[2][-1].split()) == 1):
+            last = best[4][-1]
+            if last[2]-last[0] < .42 * max(r-l for l, _, r, _ in best[4]):
+                size = best[0].size
+                for smaller in dict.fromkeys((round(size*.95), round(size*.90))):
+                    if not 10 <= smaller < size:
+                        continue
+                    compact = layout(smaller)
+                    if compact and len(compact[2]) < len(best[2]):
+                        best = compact
+                        break
         font, stroke, lines, positions, boxes = best
         # Add breathing room only after choosing the font, never at its expense.
         if not sfx and 2 <= len(lines) <= 9:
@@ -459,6 +473,17 @@ def draw_in_mask(draw, text, mask, ox, oy, fg, bg, thickness, tbox=None, weight=
             inner = inner & lim
     if inner.sum() < 50:
         inner = mask
+    if tbox is not None and inner.size <= 750000:
+        # Erosion can disconnect an adjacent lobe or the white gutter. Keep
+        # only the body under this dialogue when the source clearly picks one.
+        x,y,r,b = tbox
+        roi = np.s_[max(0,y-oy):max(0,b-oy), max(0,x-ox):max(0,r-ox)]
+        n, labels = cv2.connectedComponents(inner, connectivity=4)
+        if n > 2 and inner[roi].size:
+            votes = np.bincount(labels[roi].ravel(), minlength=n)
+            k = 1 + int(votes[1:].argmax())
+            if votes[k] >= max(50, .55*(r-x)*(b-y), .90*votes[1:].sum()):
+                inner = (labels == k).astype(np.uint8)
     return _typeset(draw, text, inner, ox, oy, ww, hh, fg, bg, thickness, weight=weight)
 
 

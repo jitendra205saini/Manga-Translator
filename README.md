@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.16.5-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.16.6-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -47,6 +47,8 @@ These matching crops show two cries of pain and an action label outside a bubble
 **Watermark check in the source.** On the [saved webtoon strip](docs/webtoon-en.jpg), the old output put “धड़ाम!” over a site logo below the ship. The new filter excluded that logo before translation and kept all eight detected speech groups. The [saved output](docs/webtoon-hi.jpg) shows the original failure. See [how the check works](docs/ARCHITECTURE.md#sound-effects-and-site-credits).
 
 ### 2. One bubble cut across two images
+
+**v2.16.6** — Hindi lettering now follows the original dialogue in connected bubbles and can reflow short final lines. The translator separates possible spelling variants from exact glossary matches. See the project references below for the ideas from Webtoon Translator and Manga Reader.
 
 **v2.16.5** — Open **Manage translation cache** from the extension or offline library to check disk space, file counts and cache size by age. Preview an inclusive range of days since the last file update before permanently deleting cached translations and edits. This skips the Recycle Bin and keeps offline chapters. Bubble fitting also handles small outline gaps and leftover lettering.
 
@@ -299,6 +301,8 @@ The table distinguishes design references, runtime dependencies and alternatives
 
 | Project | What we studied | Where it matters here |
 |---|---|---|
+| [Webtoon Translator](https://github.com/surya758/webtoon-translator/blob/main/src/render.js) | Following the source text into a bubble and comparing compact layouts | In `server/render.py`, the original text region selects the bubble body after a thin connection breaks. A short final word triggers up to two smaller layout attempts. Only a complete fit with fewer lines replaces the original. |
+| [Manga Reader](https://github.com/deckyfx/manga-reader) · [glossary-related.ts](https://github.com/deckyfx/manga-reader/blob/HEAD/server/src/services/glossary-related.ts) | Separating related glossary entries from exact matches | In `server/llm.py`, English punctuation variants and Japanese kana variants can provide up to four optional hints within the existing 16-term budget. Conflicting hints are suppressed. Both adaptations are independent implementations. |
 | [Warp.js](https://github.com/benjamminf/warpjs) | Transforming lettering with geometry | Our OpenCV renderer stretches a shaped Hindi sound effect as one unit using the slope of the original lettering. |
 | [SynthTIGER CurveLayout](https://github.com/clovaai/synthtiger/blob/master/synthtiger/components/layout/curve_layout.py) | Curved lettering | The renderer bends the entire shaped Hindi word so vowel marks move with the letters. |
 | [ABCNet BezierAlign](https://github.com/aim-uofa/AdelaiDet/blob/master/adet/layers/bezier_align.py) | Mapping text between curved boundaries | Our OpenCV implementation estimates two quadratic curves from 3–12 outlined glyphs or 4–12 distinct letter shapes. Unclear shapes retain the existing stretch and tilt. No extra model is required. |

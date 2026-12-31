@@ -1,6 +1,6 @@
 ; Inno Setup script. Build: installer\build.bat  ->  installer\Output\MangaTranslator-Setup.exe
 #define AppName "Manga Translator"
-#define AppVersion "2.16.5"
+#define AppVersion "2.16.6"
 #define Root ".."
 
 [Setup]
