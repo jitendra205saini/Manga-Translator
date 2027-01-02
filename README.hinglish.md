@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.17.0-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.18.0-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.hinglish.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.hinglish.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -47,6 +47,8 @@ Pehle do examples mein dard ki awaaz hai. Teesre mein HUG bubble ke bahar likha 
 **Development code mein watermark check.** [Saved webtoon strip](docs/webtoon-en.jpg) mein ship ke neeche site ke logo par galti se “धड़ाम!” likh gaya tha. Naye filter ne logo ko translation se bahar rakha aur saare 8 detected dialogue groups bachaye. [Purane output](docs/webtoon-hi.jpg) mein galti dekh sakte ho. [Filter kaise kaam karta hai](docs/ARCHITECTURE.md#sound-effects-and-site-credits).
 
 ### 2. Aadha bubble ek image mein, aadha agli mein
+
+**v2.18.0** — Popup ya right-click menu se **Translate missed text (draw a box)** chuno aur chhoote ya galat padhe text par box banao. Sirf wahi hissa translate hota hai aur page ke saath save rehta hai. Cache manager mein ab size limit hai (shuru mein 25 GB). Limit paar hone par sabse purane pages hat-te hain, aapke sudhaare hue pages nahi.
 
 **v2.17.0** — Popup mein **Translate sound effects (SFX)** band karo to art par bani awaazein original rehti hain, dialogue aur captions Hindi mein hi aate hain. **Redo visible pages** screen par dikh rahe pages dobara translate karta hai. **Clear this chapter** sirf khule chapter ki saved Hindi (aapke edits bhi) hatakar use naye sire se shuru karta hai. Bolchaal wale shabd ab “लिए”, “इसलिए” aur “चाहिए” wali lines par bhi lagte hain.
 
@@ -227,7 +229,7 @@ flowchart TD
 
 ### Saved pages
 
-Current document mein 40 recent image URLs tak yaad rehte hain. Server RAM mein 20 recent cache entries rakhta hai. PC restart ke baad bhi `server/cache/` se pages mil sakte hain. Naye pages lossless gzip mein save hote hain. Purani JSON files bhi padhi ja sakti hain. **Disk ki automatic limit nahi hai.** Uninstall se pehle poore cache folder ka backup le lo.
+Current document mein 40 recent image URLs tak yaad rehte hain. Server RAM mein 20 recent cache entries rakhta hai. PC restart ke baad bhi `server/cache/` se pages mil sakte hain. Naye pages lossless gzip mein save hote hain. Purani JSON files bhi padhi ja sakti hain. **Manage translation cache** mein size limit hai (shuru mein 25 GB). Limit paar hone par purane pages hat-te hain jab tak cache limit se 10% neeche na aa jaaye. Aapke sudhaare hue pages nahi hat-te. Uninstall se pehle poore cache folder ka backup le lo.
 
 URL badalne par bhi dimensions, RGB pixels, language choice aur aas-paas ke strips match hon toh saved page mil sakta hai. Resize ya compression se pixels badle toh dobara translation lag sakti hai. Same URL par site ne image badal di ho toh right-click se fresh translation lo. Sirf provider badalne se saved result nahi badalta.
 
@@ -268,6 +270,7 @@ Chapter kholo aur extension **ON** karo. Site yaad rakhne ke liye **Always on fo
 | Local AI | PC par IndicTrans2 se English translate karta hai. Normal order mein Gemini ke baad aur Groq se pehle aata hai. |
 | Translate sound effects (SFX) | Band karne par bubble ke bahar bani awaazein original rehti hain aur unka extra OCR nahi chalta. Dono settings ke pages alag save hote hain. |
 | Redo visible pages | Screen par dikh rahe pages ka naya translation. Cloud AI on ho to requests lagti hain. |
+| Translate missed text | Page par box banao. Us jagah ka purana text badal jaata hai, baaki bubbles waise hi rehte hain. Jo lettering local OCR na padh paaye uske liye Gemini ya Groq on rakho. |
 | Clear this chapter | Doosre click ke baad is tab mein load hue pages ki saved Hindi hatata hai. Baaki chapters aur offline library safe rehte hain. |
 | Fast mode | Gemini Flash-Lite models pehle try karta hai. |
 | Backup translator | English text ke liye alag API key wali web service. Successful results save hote hain. |

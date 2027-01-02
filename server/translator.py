@@ -952,6 +952,128 @@ async def edit_page(url, lang, revision, changes, sfx=True):
         return result
 
 
+async def _box_group(img, box, lang):
+    """Reader ne jo box banaya uske andar ka text + bubble. box stitched image ke pixels mein."""
+    x0, y0, x1, y1 = box
+    mx, my = int((x1 - x0) * .6) + 24, int((y1 - y0) * .6) + 24
+    ax, ay = max(0, x0 - mx), max(0, y0 - my)
+    area = img.crop((ax, ay, min(img.width, x1 + mx), min(img.height, y1 + my)))
+    # baaki sab safed: padosi bubble ke shabd is box mein na aayein
+    only = Image.new("RGB", area.size, "white")
+    only.paste(img.crop(box), (x0 - ax, y0 - ay))
+    async with _ocr_lock:
+        dets = await asyncio.to_thread(detector.detect, area, .12)
+        if lang == "ja" and mangaocr.available():
+            text = (await asyncio.to_thread(mangaocr.read, [img.crop(box)]))[0]
+            lines = []
+        else:
+            if lang != "en" and paddle_ocr.available(lang):
+                lines = await asyncio.to_thread(paddle_ocr.recognize, only, lang) or []
+            else:
+                lines = await _ocr(only, lang) or []
+            text = None
+    def page_box(b):
+        return (int(b[0]) + ax, int(b[1]) + ay, int(b[2]) + ax, int(b[3]) + ay)
+    lines = sorted((dict(l, box=page_box(l["box"])) for l in lines), key=lambda l: (l["box"][1], l["box"][0]))
+    if text is None:
+        text = ("" if lang in CJK_LANGS else " ").join(l["text"] for l in lines)
+        if lang == "en" and text:
+            text = _fix_english(text)
+    # tight text box: detector ka text jo box ke andar hai, warna OCR lines, warna poora box
+    inside = [page_box(d["box"]) for d in dets if d["label"] != "bubble"
+              and _overlap_frac(page_box(d["box"]), box) > .7] or [l["box"] for l in lines]
+    tight = (max(x0, min(b[0] for b in inside)), max(y0, min(b[1] for b in inside)),
+             min(x1, max(b[2] for b in inside)), min(y1, max(b[3] for b in inside))) if inside else box
+    if tight[2] - tight[0] < 8 or tight[3] - tight[1] < 8:
+        tight = box
+    bubbles = [page_box(d["box"]) for d in dets if d["label"] == "bubble"]
+    bubbles = [b for b in bubbles if _center_in(tight, b, pad=0) and _overlap_frac(tight, b) > .8]
+    bbox = min(bubbles, key=_area) if bubbles else None
+    thick = statistics.median([_thick(l["box"]) for l in lines]) if lines else \
+        max(16, min(40, min(tight[2] - tight[0], tight[3] - tight[1]) / 3))
+    group = {"lines": lines, "text": text, "box": tight, "bbox": bbox, "kind": "bubble" if bbox else "free",
+             "vertical": False, "thickness": thick}
+    if lang == "en":
+        # crop OCR sirf bubble par chalta hai: reader ne khud chuna hai, isliye yahan hamesha
+        probe = dict(group, kind="bubble")
+        async with _ocr_lock:
+            await asyncio.to_thread(_reocr_paddle, img, [probe])
+        group.update(text=probe["text"], lines=probe["lines"], thickness=probe["thickness"])
+    return group
+
+
+async def translate_box(url, lang_choice, sfx, revision, box, raw=None, page_url="", fast=False):
+    """Chhoota hua text: reader ke box ko saved page mein jodo. Baaki bubbles waise hi rehte hain."""
+    saved_as = _variant(lang_choice, sfx)
+    ukey = _url_key(url, saved_as)
+    key = await asyncio.to_thread(_editor_key, ukey)
+    page = await asyncio.to_thread(_disk_get, key, False, True)
+    data = (page or {}).get("_editor")
+    if data:
+        if page.get("revision") != revision:
+            return {"error": "The saved page changed. Reload the chapter and try again."}
+        img = await asyncio.to_thread(_restore_editor_image, page)
+        groups, hindi, marks = list(data["groups"]), list(data["lines"]), list(data["marks"])
+        geometry, cleared = data["geometry"], set(data.get("cleared", []))
+        lang = page.get("lang")
+    else:
+        if not raw:
+            return {"error": "Could not get the original image. Use Translate this page again first."}
+        img, pixel_key = await asyncio.to_thread(_decode_page, raw)
+        key = pixel_key + "_" + saved_as + "_" + CACHE_VERSION
+        page, groups, hindi, marks, cleared = None, [], [], [], set()
+        geometry, lang = [img.width, img.height, 0, 0, 0, 0], ""
+    own_w, own_h, top = geometry[:3]
+    x0, y0, x1, y1 = box
+    x0, x1 = max(0, min(x0, own_w)), max(0, min(x1, own_w))
+    y0, y1 = max(0, min(y0, own_h)), max(0, min(y1, own_h))
+    if x1 - x0 < 16 or y1 - y0 < 12:
+        return {"error": "The box is too small. Draw it around the whole text."}
+    if lang_choice in VALID_LANGS:
+        lang = lang_choice
+    lang = lang or _series_lang.get(llm.series_key(page_url)) or "en"
+    box = (x0, y0 + top, x1, y1 + top)
+    group = await _box_group(img, box, lang)
+    ai = await llm.translate_with_llm(img, [group], lang, page_url, fast)
+    line = ai[0][0] if ai and ai[0] else ""
+    if lang == "en":
+        line = _sound_fallback(group, line or "")
+    if not llm.strip_marks(line).strip():
+        if not ai and llm.PREFS.get("gemini", True) and llm.gemini_busy_recent():
+            return {"error": "Google AI is busy. Try again in a minute."}
+        return {"error": "Could not read or translate this text. Turn Gemini on and draw the box again."}
+    # usi jagah ka purana (galat / adhoora) text naye se badlo
+    keep = [i for i, g in enumerate(groups) if _overlap_frac(g["box"], box) < .5]
+    cleared = {n for n, i in enumerate(keep) if i in cleared}
+    groups = [groups[i] for i in keep] + [group]
+    hindi = [hindi[i] for i in keep] + [line]
+    marks = [marks[i] for i in keep] + [re.match(r"^(?:\x02[\x10-\x1f])?\x01?", line).group()]
+    provider = ai[1] if ai else (page or {}).get("provider", "local")
+    result = await asyncio.to_thread(
+        lambda: _render_page(img, groups, hindi, erase_ml(img, groups), lang, provider, *geometry, editing=True))
+    result["_editor"]["marks"] = marks
+    result["_editor"]["cleared"] = sorted(cleared)
+    for index in cleared:
+        result["_editor"].get("review", {}).pop(str(index), None)
+    if page and page.get("missing_edges"):
+        result["missing_edges"] = page["missing_edges"]
+    result["edited"] = True
+    async with _write_lock(key):
+        if page:
+            now = await asyncio.to_thread(_disk_get, key, False, True)
+            if not now or now.get("revision") != revision:
+                return {"error": "The saved page changed. Reload the chapter and try again."}
+        if not await asyncio.to_thread(_disk_put, key, result):
+            return {"error": "Save failed. Your previous translation is unchanged."}
+        result.pop("_editor")
+        for k, value in list(_cache.items()):
+            if k == key or (page and value.get("revision") == revision):
+                _remember_page(k, result)
+    await _save_url(ukey, key, result)
+    print(f"[box] {group['text'][:60]!r} -> {llm.strip_marks(line)}")
+    return dict(result, hi=llm.strip_marks(line))
+
+
 SEAM_CTX = 500  # padosi page ka kitna hissa saath jode (px, is page ki chaudai par)
 
 

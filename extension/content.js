@@ -1042,6 +1042,8 @@
     if (outage) clearTimeout(outage.timer);
     outage = null;
     editor?.close();
+    drawing?.remove();
+    drawing = null;
     if (io) io.disconnect();
     if (mo) mo.disconnect();
     io = mo = null;
@@ -1128,6 +1130,94 @@
     if (!showOriginal) img.src = o.base;
     addSpills(result, img, prev, next);
     compose(img);
+  }
+
+  // ---------- missed text: the reader draws a box, only that part is translated ----------
+  // Screen rectangle -> the page under most of it, in that image's own pixels.
+  function boxTarget(rect) {
+    let best = null, most = 0;
+    for (const img of [...originals.keys(), ...empty.keys()]) {
+      if (!img.isConnected || !img.naturalWidth) continue;
+      const r = img.getBoundingClientRect();
+      const left = Math.max(rect.left, r.left), right = Math.min(rect.right, r.right);
+      const top = Math.max(rect.top, r.top), bottom = Math.min(rect.bottom, r.bottom);
+      const area = Math.max(0, right - left) * Math.max(0, bottom - top);
+      if (area <= most) continue;
+      most = area;
+      const sx = img.naturalWidth / r.width, sy = img.naturalHeight / r.height;
+      best = {img, box:[(left - r.left) * sx, (top - r.top) * sy, (right - r.left) * sx, (bottom - r.top) * sy].map(Math.round)};
+    }
+    return best;
+  }
+  async function translateBox({img, box}) {
+    const o = originals.get(img), id = generation;
+    const url = o ? o.url : empty.get(img);
+    if (!/^https?:/.test(url || "")) throw Error("This site's images cannot be edited.");
+    if (o && !o.revision && o.hindi) throw Error("Use Translate this page again on this page first.");
+    const image = o ? null : canvasBase64(img);
+    const result = await chrome.runtime.sendMessage({type:"translateBox", url, box, revision:o?.revision, image});
+    if (!result?.image) throw Error(result?.error || "Could not translate this text.");
+    if (id !== generation) return result;
+    if (o) applyEdit(img, o, result);
+    else if (empty.get(img) === url) {
+      // The page is saved now. The normal queue shows it from the cache.
+      empty.delete(img);
+      seen.delete(img);
+      enqueue(img);
+    }
+    return result;
+  }
+  let drawing = null;
+  function drawBox() {
+    if (!on || drawing || editor) return;
+    const host = drawing = document.createElement("div");
+    const root = host.attachShadow({mode:"closed"});
+    root.innerHTML = `<style>
+      #layer{position:fixed;inset:0;z-index:2147483647;cursor:crosshair;background:#0003;touch-action:none}
+      #box{position:fixed;border:3px solid #ff9a3c;background:#ff9a3c22;border-radius:4px;display:none}
+      #tip{position:fixed;top:16px;left:50%;transform:translateX(-50%);background:#141414;color:#fff;
+        font:600 15px/1.4 system-ui;padding:10px 18px;border-radius:22px;max-width:90vw;text-align:center}
+    </style><div id="layer"><div id="box"></div><div id="tip" role="status">छूटे हुए टेक्स्ट पर माउस से बॉक्स बनाएँ · Esc = बंद</div></div>`;
+    document.documentElement.append(host);
+    const layer = root.querySelector("#layer"), frame = root.querySelector("#box"), tip = root.querySelector("#tip");
+    let start = null;
+    const rect = e => ({left:Math.min(start.x, e.clientX), right:Math.max(start.x, e.clientX),
+                        top:Math.min(start.y, e.clientY), bottom:Math.max(start.y, e.clientY)});
+    const close = () => { removeEventListener("keydown", key, true); host.remove(); if (drawing === host) drawing = null; };
+    const key = e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
+    addEventListener("keydown", key, true);
+    layer.onpointerdown = e => {
+      if (e.button) return;
+      e.preventDefault();
+      start = {x:e.clientX, y:e.clientY};
+      layer.setPointerCapture(e.pointerId);
+    };
+    layer.onpointermove = e => {
+      if (!start) return;
+      const r = rect(e);
+      Object.assign(frame.style, {display:"block", left:r.left + "px", top:r.top + "px",
+        width:r.right - r.left + "px", height:r.bottom - r.top + "px"});
+    };
+    layer.onpointerup = async e => {
+      if (!start) return;
+      const r = rect(e);
+      start = null;
+      const target = r.right - r.left > 8 && r.bottom - r.top > 8 ? boxTarget(r) : null;
+      if (!target) { frame.style.display = "none"; tip.textContent = "पेज के टेक्स्ट पर बॉक्स बनाएँ · Esc = बंद"; return; }
+      // Let the reader keep scrolling while the text is translated.
+      layer.style.pointerEvents = "none";
+      layer.style.background = "transparent";
+      frame.style.display = "none";
+      tip.textContent = "अनुवाद हो रहा है…";
+      try {
+        const result = await translateBox(target);
+        tip.textContent = result.hi || "हो गया";
+        setTimeout(close, 1500);
+      } catch (error) {
+        tip.textContent = error.message;
+        setTimeout(close, 5000);
+      }
+    };
   }
 
   let editor = null;
@@ -1234,6 +1324,11 @@
     }
     if (msg.type === "redo") {
       sendResponse({ ok: on && redo(msg.srcUrl) });
+      return;
+    }
+    if (msg.type === "drawBox") {
+      drawBox();
+      sendResponse({ on });
       return;
     }
     if (msg.type === "redoVisible") {

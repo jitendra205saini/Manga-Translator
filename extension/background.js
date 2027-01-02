@@ -259,6 +259,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     })().then(sendResponse).catch(e => sendResponse({error:e.message}));
     return true;
   }
+  if (msg.type === "translateBox" && tab) {
+    (async () => {
+      if (!(await isOn(tab.id))) throw Error("Turn translation on first.");
+      const st = await getSettings();
+      // A page without saved text needs its original pixels.
+      const image = msg.revision ? "" : msg.image || await fetchAsPngBase64(msg.url, tab.url).catch(() => "");
+      const response = await fetch(SERVER + "/box", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({url:msg.url, box:msg.box, revision:msg.revision || "", image, lang:st.lang,
+          page_url:tab.url || "", fast:!!st.fast, sfx:st.sfx !== false, gemini:st.gemini !== false,
+          local:!!st.local, groq:st.groq !== false}),
+        signal:AbortSignal.timeout(120000)
+      });
+      if (!response.ok) throw Error("Update the local server to translate a box.");
+      return response.json();
+    })().then(sendResponse).catch(e => sendResponse({error:e.name === "TypeError" ? "Cannot reach the local server." : e.message}));
+    return true;
+  }
   if (msg.type === "forgetPages" && tab) {
     fetch(SERVER + "/forget", {
       method:"POST", headers:{"Content-Type":"application/json"},
@@ -309,6 +327,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 function makeMenu() {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: "mt-edit", title: "Edit Hindi translation", contexts: ["image"] });
+    chrome.contextMenus.create({ id: "mt-box", title: "Translate missed text (draw a box)", contexts: ["page", "image"] });
     chrome.contextMenus.create({ id: "mt-redo", title: "Translate this page again", contexts: ["image"] });
   });
 }
@@ -316,5 +335,6 @@ chrome.runtime.onInstalled.addListener(makeMenu);
 chrome.runtime.onStartup.addListener(makeMenu);
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === "mt-edit" && tab) chrome.tabs.sendMessage(tab.id, { type:"edit", srcUrl:info.srcUrl }).catch(() => {});
+  if (info.menuItemId === "mt-box" && tab) chrome.tabs.sendMessage(tab.id, { type:"drawBox" }).catch(() => {});
   if (info.menuItemId === "mt-redo" && tab) chrome.tabs.sendMessage(tab.id, { type: "redo", srcUrl: info.srcUrl }).catch(() => {});
 });

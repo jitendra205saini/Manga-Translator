@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.17.0-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.18.0-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -47,6 +47,8 @@ These matching crops show two cries of pain and an action label outside a bubble
 **Watermark check in the source.** On the [saved webtoon strip](docs/webtoon-en.jpg), the old output put “धड़ाम!” over a site logo below the ship. The new filter excluded that logo before translation and kept all eight detected speech groups. The [saved output](docs/webtoon-hi.jpg) shows the original failure. See [how the check works](docs/ARCHITECTURE.md#sound-effects-and-site-credits).
 
 ### 2. One bubble cut across two images
+
+**v2.18.0** — Choose **Translate missed text (draw a box)** in the popup or right-click menu, then drag around text the reader missed or read wrong. Only that part is translated and the result is saved with the page. The cache manager has a size limit (25 GB by default). When it is exceeded, the oldest pages go first and pages you corrected stay.
 
 **v2.17.0** — Turn **Translate sound effects (SFX)** off in the popup to keep drawn sounds in the original language while dialogue and captions stay in Hindi. **Redo visible pages** translates what is on screen again. **Clear this chapter** deletes only the open chapter's saved Hindi, including corrections, and starts it again. Everyday Hindi replacements now also apply to lines containing words such as “लिए”, “इसलिए” and “चाहिए”.
 
@@ -227,7 +229,7 @@ flowchart TD
 
 ### Saved pages
 
-The current document remembers up to 40 recent image URLs. The local server keeps 20 recent cache entries in RAM and stores pages in `server/cache/` across restarts. New pages use lossless gzip compression. Older JSON files remain readable. **There is no automatic disk limit.** Back up the whole cache folder before uninstalling.
+The current document remembers up to 40 recent image URLs. The local server keeps 20 recent cache entries in RAM and stores pages in `server/cache/` across restarts. New pages use lossless gzip compression. Older JSON files remain readable. Above the size limit in **Manage translation cache** (25 GB by default), the oldest pages are removed until the cache is 10% below it. Corrected pages stay. Back up the whole cache folder before uninstalling.
 
 A different URL can reuse a page if its dimensions, RGB pixels, language choice and neighbour context match. A resized or recompressed image can miss. If a site replaces artwork at the same URL, request a fresh translation. Changing providers alone does not refresh saved pages.
 
@@ -268,6 +270,7 @@ Open a chapter, click the extension and switch it **ON**. Select **Always on for
 | Local AI | Runs IndicTrans2 on this PC for English. With the usual provider order it follows Gemini and precedes Groq. |
 | Translate sound effects (SFX) | Off keeps effects drawn outside speech bubbles untouched and skips their extra OCR passes. Each setting has its own saved pages. |
 | Redo visible pages | Requests fresh translations for finished pages on screen. Uses AI requests when a cloud provider is on. |
+| Translate missed text | Draw a box on a page. Overlapping text is replaced and other bubbles stay. Needs Gemini or Groq for lettering that local OCR cannot read. |
 | Clear this chapter | Deletes saved Hindi for pages loaded in this tab after a second click. Other chapters and the offline library stay. |
 | Fast mode | Prefers Gemini Flash-Lite models. |
 | Backup translator | Optional English text API with a separate key. Successful results are saved. |

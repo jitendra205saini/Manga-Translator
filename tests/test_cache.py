@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("translator", ROOT / "server/translator.py")
@@ -347,6 +347,52 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             tr._remember_page("p_large", {"image": "x"*11})
             self.assertEqual(list(tr._cache), ["p_other"])
             self.assertEqual(tr._disk_get("p_common", editing=True), page)
+
+    async def test_reader_box_adds_or_replaces_only_that_text(self):
+        import llm, render
+        img = Image.new("RGB", (360, 300), "white")
+        ImageDraw.Draw(img).text((100, 50), "WAIT", font=render.get_font(24), fill="black")
+        ImageDraw.Draw(img).text((100, 220), "STOP", font=render.get_font(24), fill="black")
+        first = dict(box=(70, 30, 260, 95), bbox=None, kind="free", text="WAIT", thickness=28)
+        new = dict(box=(80, 205, 250, 265), bbox=None, kind="free", text="STOP", thickness=28, lines=[])
+        url, key = "https://example.org/box", "p_test_box"
+        ask = AsyncMock(return_value=(["बस करो!"], "gemini"))
+        with patch.multiple(tr, llm=llm, render_ml=render.render_ml, erase_ml=render.erase_ml), \
+                patch.object(tr, "save_debug"), patch.object(llm, "usage_bump"), \
+                patch.object(tr, "_box_group", new=AsyncMock(return_value=new)) as read, \
+                patch.object(llm, "translate_with_llm", new=ask):
+            page = tr._render_page(img, [first], ["रुको!"], render.erase_ml(img, [first]),
+                                   "en", "gemini", 360, 250, 25, 25, 1, 1)
+            await tr._store_page(key, page)
+            await tr._save_url(tr._url_key(url, "Auto"), key, page)
+            async def box(revision, area=(75, 175, 260, 245), **kw):
+                return await tr.translate_box(url, "Auto", True, revision, area, **kw)
+            self.assertIn("error", await box("0" * 24))
+            self.assertIn("too small", (await box(page["revision"], (5, 5, 9, 9)))["error"])
+            ask.assert_not_awaited()
+            ask.return_value = ([""], "local")
+            self.assertIn("error", await box(page["revision"]))
+            self.assertEqual(await tr.url_cached(url), page)
+            ask.return_value = (["बस करो!"], "gemini")
+            added = await box(page["revision"])
+            self.assertEqual((added["bubbles"], added["hi"]), (2, "बस करो!"))
+            self.assertEqual(read.await_args.args[1], (75, 200, 260, 270))  # seam margin added
+            saved = tr._disk_get(key, editing=True)
+            self.assertEqual(saved["_editor"]["lines"], ["रुको!", "बस करो!"])
+            self.assertTrue(saved["edited"])
+            self.assertEqual(tr._restore_editor_image(saved).tobytes(), img.tobytes())
+            self.assertEqual((await tr.url_cached(url))["revision"], added["revision"])
+            again = await box(added["revision"])
+            self.assertEqual(again["bubbles"], 2)
+            changed = await tr.edit_page(url, "Auto", again["revision"], {1: "ठहरो!"})
+            self.assertTrue(changed["edited"])
+            # A page where nothing was detected needs the original pixels.
+            url = "https://example.org/blank"
+            self.assertIn("original image", (await box(""))["error"])
+            raw = io.BytesIO()
+            img.save(raw, "PNG")
+            self.assertEqual((await box("", raw=raw.getvalue()))["bubbles"], 1)
+            self.assertTrue((await tr.url_cached(url))["image"])
 
     async def test_sfx_switch_keeps_separate_saved_pages(self):
         raw = png(4)

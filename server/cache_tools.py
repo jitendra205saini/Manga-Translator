@@ -1,6 +1,8 @@
 """Local, preview-only until the reader confirms a specific snapshot."""
 import asyncio
 from datetime import date
+import gzip
+import json
 import os
 from pathlib import Path
 import re
@@ -29,6 +31,99 @@ class Days(BaseModel):
         if self.oldest is not None and self.oldest < self.youngest:
             raise ValueError("Invalid age range")
         return self
+
+
+# ---------- size limit: oldest translated pages go first, corrected pages stay ----------
+LIMIT_PATH = Path(__file__).with_name("cache_limit.json")
+DEFAULT_GB = 25
+_trimming = threading.Lock()
+
+
+class Limit(BaseModel):
+    gb: int = Field(strict=True, ge=0, le=2000)  # 0 = no limit
+    apply: bool = False
+
+
+def limit_gb():
+    try:
+        return max(0, int(json.loads(LIMIT_PATH.read_text(encoding="utf-8"))["gb"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return DEFAULT_GB
+
+
+def _plan(root, limit):
+    """Page files, oldest first, and the bytes to free so the cache drops to 90% of the limit."""
+    pages, total = [], 0
+    if not limit or not root.exists():
+        return [], 0
+    _check_root(root)
+    with os.scandir(root) as files:
+        for entry in files:
+            if not _name.fullmatch(entry.name):
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & 1024:
+                continue
+            total += info.st_size
+            if not entry.name.startswith("u"):
+                pages.append((info.st_mtime_ns, entry.name, info.st_size))
+    return (sorted(pages), total - int(limit * .9)) if total > limit else ([], 0)
+
+
+def _edited(path):
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rb") as f:
+        return b'"edited":true' in f.read()
+
+
+def trim(root, limit):
+    with _trimming:
+        count = freed = kept = 0
+        gone = set()
+        pages, need = _plan(root, limit)
+        for modified, name, size in pages:
+            if freed >= need:
+                break
+            path = root / name
+            gone.add(name)
+            try:
+                if _edited(path):
+                    kept += 1
+                    continue
+                with write_lock:
+                    if path.lstat().st_mtime_ns != modified:
+                        continue
+                    path.unlink()
+                count += 1
+                freed += size
+            except (OSError, EOFError):
+                continue
+        if count:
+            # Lookups that only point to a removed page are useless now.
+            keys = {n.split(".")[0] for n in gone if not (root / n).exists()}
+            for path in root.glob("u*.json"):
+                try:
+                    if path.stat().st_size < 400 and json.loads(path.read_text(encoding="utf-8")).get("page_key") in keys:
+                        with write_lock:
+                            path.unlink()
+                except (OSError, ValueError, AttributeError):
+                    continue
+            print(f"[cache] limit {limit / 1e9:.0f} GB: {count} purane page hataye ({freed / 1e9:.1f} GB)")
+        return dict(count=count, bytes=freed, kept=kept)
+
+
+async def keep_trimmed(root):
+    """Startup ke baad aur har aadhe ghante: reading ke beech kaam halka rahe."""
+    await asyncio.sleep(60)
+    while True:
+        try:
+            await asyncio.to_thread(trim, Path(root), limit_gb() * 10**9)
+        except Exception as exc:
+            print("[cache] limit check failed:", exc)
+        await asyncio.sleep(1800)
 
 
 class Confirmation(BaseModel):
@@ -114,6 +209,24 @@ def manager():
     return FileResponse(Path(__file__).with_name("cache_manager.html"), media_type="text/html")
 
 
+@router.post("/limit")
+async def set_limit(req: Limit, request: Request):
+    """apply=false only reports what would go."""
+    local(request)
+    import translator
+    root = Path(translator.CACHE_DIR)
+    if not req.apply:
+        pages, need = await asyncio.to_thread(_plan, root, req.gb * 10**9)
+        count = size = 0
+        for page in pages:
+            if size >= need:
+                break
+            count, size = count + 1, size + page[2]
+        return dict(gb=limit_gb(), count=count, bytes=size)
+    LIMIT_PATH.write_text(json.dumps({"gb": req.gb}), encoding="utf-8")
+    return dict(gb=req.gb, **await asyncio.to_thread(trim, root, req.gb * 10**9))
+
+
 @router.post("/preview")
 async def preview(days: Days, request: Request):
     local(request)
@@ -125,7 +238,7 @@ async def preview(days: Days, request: Request):
     if selected:
         _pending[token] = (time.monotonic()+300, root, selected)
         asyncio.get_running_loop().call_later(301, _pending.pop, token, None)
-    return dict(**stats, token=token, count=len(selected), bytes=sum(s[0] for s in selected.values()))
+    return dict(**stats, limit=limit_gb(), token=token, count=len(selected), bytes=sum(s[0] for s in selected.values()))
 
 
 @router.post("/delete")

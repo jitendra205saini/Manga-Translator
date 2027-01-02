@@ -49,6 +49,42 @@ class Cleanup(unittest.IsolatedAsyncioTestCase):
                     await tool.delete(confirm, request)
                 self.assertEqual(len(tool.scan(root,tool.Days(youngest=0))[1]),4)
 
+    def test_limit_removes_oldest_pages_but_keeps_corrections(self):
+        import gzip, json
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            names = []
+            for i in range(10):
+                key = f"p_{i:064x}_Auto_v9"
+                path = root / (key + ".json.gz")
+                page = {"image": os.urandom(4000).hex()}
+                if i == 0:
+                    page["edited"] = True
+                path.write_bytes(gzip.compress(json.dumps(page, separators=(",", ":")).encode()))
+                os.utime(path, (1000 + i, 1000 + i))
+                pointer = root / ("u" + f"{i:032x}_Auto_v9.json")
+                pointer.write_text(json.dumps({"page_key": key}))
+                names.append((path, pointer))
+            other = root / "config.json"
+            other.write_text("{}")
+            total = sum(p.stat().st_size for pair in names for p in pair)
+            self.assertEqual(tool.trim(root, 0)["count"], 0)
+            self.assertEqual(tool.trim(root, total)["count"], 0)
+            result = tool.trim(root, int(total * .7))
+            self.assertEqual(result["kept"], 1)
+            self.assertEqual(result["count"], 4)
+            self.assertEqual([p.exists() for p, _ in names], [True] + [False] * 4 + [True] * 5)
+            self.assertEqual([u.exists() for _, u in names], [True] + [False] * 4 + [True] * 5)
+            self.assertTrue(other.exists())
+
+    def test_limit_setting_falls_back_to_default(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(tool, "LIMIT_PATH", Path(folder, "x.json")):
+            self.assertEqual(tool.limit_gb(), tool.DEFAULT_GB)
+            tool.LIMIT_PATH.write_text('{"gb": 10}')
+            self.assertEqual(tool.limit_gb(), 10)
+            tool.LIMIT_PATH.write_text('broken')
+            self.assertEqual(tool.limit_gb(), tool.DEFAULT_GB)
+
     def test_invalid_input(self):
         for a,b in [(-1,2),(9,3),(True,2)]:
             with self.assertRaises(ValueError):

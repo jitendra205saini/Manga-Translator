@@ -49,6 +49,9 @@ const $ = (id) => document.getElementById(id);
   };
   $("redo").onclick = () => ask("redoVisible", r => !r?.on ? "Turn translation on first." :
     r.count ? `Translating ${r.count} visible page(s) again.` : "No finished pages on screen.");
+  $("box").onclick = async () => {
+    await ask("drawBox", r => { if (r?.on) setTimeout(() => window.close(), 50); return r?.on ? "" : "Turn translation on first."; });
+  };
   // Deleting cannot be undone: needs a second click within 4 seconds.
   let armed = null;
   const disarm = () => { clearTimeout(armed); armed = null; $("forget").textContent = "Clear this chapter"; };

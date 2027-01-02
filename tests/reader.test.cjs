@@ -25,6 +25,7 @@ function reader(send, probe = () => ({cached:false})) {
     on = true; window.statusUI = {badge, badges, fireImages, place, restore: () => {badge = window.statusUI.badge;}};
     badge = report; canvasBase64 = () => "png"; stack = (img,dir) => img.stack?.[dir] || [];
     window.scan = scan;
+    window.boxAPI = {boxTarget, translateBox};
     window.runEdgeWhileBusy = () => { active++; try { checkEdges(); } finally { active--; } };
     const prefetch = prefetchNext;
     prefetchNext = () => { window.next = true; }; window.api = { prefetch, readingScroll, lookAhead, addSpills, spills, originals, enqueue, stop, empty, saveChapter, library, composing, needsEdges, doc:document };
@@ -640,4 +641,46 @@ test("redo visible pages skips pages outside the screen", async () => {
   r.timers.get(50)();
   await tick();
   assert.equal(calls[0].fresh, true);
+});
+
+test("a drawn box uses the page under most of it and its own pixels", async () => {
+  const r = reader(() => null), a = r.image(0), b = r.image(1);
+  for (const img of [a, b]) {
+    img.naturalWidth = 1000; img.naturalHeight = 1200;
+    const top = img === a ? 0 : 600;
+    img.getBoundingClientRect = () => ({left:100, right:600, top, bottom:top+600, width:500, height:600});
+    r.originals.set(img, {url:img.src, src:img.src, lazyAttrs:{}, revision:"r1"});
+  }
+  const api = r.ctx.window.boxAPI;
+  const hit = api.boxTarget({left:150, right:250, top:590, bottom:700});
+  assert.equal(hit.img, b);
+  assert.deepEqual([...hit.box], [100, 0, 300, 200]);
+  assert.equal(api.boxTarget({left:0, right:50, top:0, bottom:50}), null);
+});
+
+test("a box on a page without text shows the saved page through the queue", async () => {
+  const sent = [];
+  const r = reader(() => null, () => ({image:"saved"})), img = r.image(0), url = img.src;
+  r.empty.set(img, url);
+  const send = r.ctx.chrome.runtime.sendMessage;
+  r.ctx.chrome.runtime.sendMessage = async msg => {
+    if (msg.type !== "translateBox") return send(msg);
+    sent.push(msg); return {image:"saved", hi:"रुको", revision:"r2"};
+  };
+  const result = await r.ctx.window.boxAPI.translateBox({img, box:[1, 2, 30, 40]});
+  assert.equal(result.hi, "रुको");
+  assert.equal(sent[0].image, "png");
+  assert.equal(sent[0].url, url);
+  for (let i = 0; i < 6; i++) await tick();
+  assert.equal(r.empty.size, 0);
+  assert.equal(img.src, "data:image/png;base64,saved");
+});
+
+test("a failed box leaves the page unchanged", async () => {
+  const r = reader(() => null), img = r.image(0), old = img.src;
+  r.originals.set(img, {url:old, src:old, lazyAttrs:{}, revision:"r1", hindi:"data:old"});
+  r.ctx.chrome.runtime.sendMessage = async () => ({error:"unreadable"});
+  await assert.rejects(r.ctx.window.boxAPI.translateBox({img, box:[1, 2, 30, 40]}), /unreadable/);
+  assert.equal(img.src, old);
+  assert.equal(r.originals.size, 1);
 });

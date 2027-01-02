@@ -68,7 +68,11 @@ async def lifespan(app):
             _warm_one(prepare.__name__, prepare)
     await asyncio.to_thread(warm)
     print("[server] ready on http://127.0.0.1:47391")
-    yield
+    trimmer = asyncio.create_task(cache_tools.keep_trimmed(translator.CACHE_DIR))
+    try:
+        yield
+    finally:
+        trimmer.cancel()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -261,6 +265,20 @@ class EditRequest(BaseModel):
     sfx: bool = True
 
 
+class BoxRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=16384)
+    lang: str = Field(max_length=32)
+    sfx: bool = True
+    revision: str = Field(default="", pattern="^(?:[a-f0-9]{24})?$")
+    box: tuple[int, int, int, int]
+    image: str = ""
+    page_url: str = ""
+    fast: bool = False
+    gemini: bool | None = None
+    local: bool | None = None
+    groq: bool | None = None
+
+
 class ForgetRequest(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=3000)
 
@@ -268,6 +286,21 @@ class ForgetRequest(BaseModel):
 @app.post("/edit")
 async def edit(req: EditRequest):
     return await translator.edit_page(req.url, req.lang, req.revision, req.changes, req.sfx)
+
+
+@app.post("/box")
+async def box(req: BoxRequest):
+    """Reader ne chhoote text par box banaya: sirf wahi hissa translate karo."""
+    for name in ("gemini", "local", "groq"):
+        if getattr(req, name) is not None:
+            llm.PREFS[name] = getattr(req, name)
+    try:
+        raw = base64.b64decode(req.image.split(",", 1)[-1]) if req.image else None
+        return await translator.translate_box(req.url, req.lang, req.sfx, req.revision, req.box, raw,
+                                              req.page_url, req.fast)
+    except Exception as e:
+        traceback.print_exc()
+        return {"error": f"Could not translate the box ({type(e).__name__})."}
 
 
 @app.post("/forget")

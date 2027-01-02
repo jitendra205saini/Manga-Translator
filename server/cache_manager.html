@@ -7,7 +7,7 @@ main{width:min(92%,620px);margin:7vh auto}a,strong{color:#ffb06a}h1{letter-spaci
 section{background:#1e2127;border:1px solid #373b46;border-radius:16px;padding:22px;margin:20px 0}
 p,small{color:#c0c4ce}form,div{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
 label{flex:1;min-width:120px}input,button{border-radius:8px;padding:10px;font:inherit}
-input{width:100%;background:#111318;border:1px solid #525865;color:white;margin-top:6px}
+select{width:100%;border-radius:8px;padding:10px;font:inherit}input,select{width:100%;background:#111318;border:1px solid #525865;color:white;margin-top:6px}
 button{background:#ffb06a;border:none;font-weight:650;cursor:pointer}button:disabled{opacity:.45}
 #erase{background:#ff867e}#result{font-weight:650}#warning{color:#ffa29c}
 main{max-width:920px;width:min(92%,920px);margin:4vh auto}
@@ -34,6 +34,9 @@ td,output{font-variant-numeric:tabular-nums}progress{width:100%;accent-color:#ff
 <small id="details"></small>
 <small id="dates"></small>
 </section>
+<section><h2>Size limit</h2>
+<div><label>Keep the cache under<select id="limit"><option value="5">5 GB</option><option value="10">10 GB</option><option value="25">25 GB</option><option value="50">50 GB</option><option value="100">100 GB</option><option value="0">No limit</option></select></label></div>
+<p>When the cache goes over, the oldest translated pages are removed. Pages you corrected by hand stay. Checked every 30 minutes while the server runs.</p></section>
 <p id="receipt" role="status"></p>
 <div class="grid">
 <section><h2>Last updated</h2><table id="ages"></table></section>
@@ -64,7 +67,11 @@ function format(n){
   return (n/1000**i).toLocaleString(undefined,{maximumFractionDigits:2})+' '+['B','KB','MB','GB','TB'][i];
 }
 function reset(){plan=null;el('actions').style.display='none';el('result').textContent='';el('remaining').textContent='';}
+let limit=null;
 function summary(p){
+  limit=String(p.limit);
+  if(![...el('limit').options].some(o=>o.value===limit))el('limit').add(new Option(limit+' GB',limit));
+  el('limit').value=limit;
   const number=n=>n.toLocaleString(), date=t=>t===null?'—':new Date(t*1000).toLocaleString();
   el('total').textContent=format(p.total);
   el('files').textContent=number(p.files);
@@ -85,7 +92,7 @@ function summary(p){
   }
   el('remaining').textContent='Estimated cache after deletion · '+number(p.files-p.count)+' files · '+format(p.total-p.bytes);
 }
-function busy(value){document.querySelectorAll('button,input').forEach(x=>x.disabled=value);}
+function busy(value){document.querySelectorAll('button,input,select').forEach(x=>x.disabled=value);}
 async function post(path,body){
   const res=await fetch('/library/cache/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(!res.ok)throw Error();
@@ -116,6 +123,18 @@ el('erase').onclick=async()=>{
     el('receipt').textContent='Deleted '+r.count+' files ('+format(r.bytes)+'). Skipped '+r.skipped+' changed or unavailable files.';
     await preview();
   }catch{el('receipt').textContent='Could not confirm deletion. Preview again to check the remaining files.';}
+  finally{busy(false);}
+};
+el('limit').onchange=async()=>{
+  const gb=Number(el('limit').value);
+  busy(true);
+  try{
+    const p=await post('limit',{gb});
+    if(p.count&&!confirm('This removes about '+p.count.toLocaleString()+' of the oldest pages ('+format(p.bytes)+') now. It cannot be undone. Continue?')){el('limit').value=limit;return;}
+    const r=await post('limit',{gb,apply:true});
+    el('receipt').textContent='Limit saved.'+(r.count?' Removed '+r.count.toLocaleString()+' pages ('+format(r.bytes)+').':'')+(r.kept?' Kept '+r.kept+' corrected pages.':'');
+    await preview();
+  }catch{el('limit').value=limit;el('receipt').textContent='Could not change the limit.';}
   finally{busy(false);}
 };
 preview();
