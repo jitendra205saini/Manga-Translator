@@ -19,7 +19,7 @@ const $ = (id) => document.getElementById(id);
 
   const k = `tab_${tab.id}`;
   let on = !!(await chrome.storage.session.get(k))[k];
-  const { lang, sites, fast, backup, gemini, local, groq } = await chrome.storage.local.get({ lang: "Auto", sites: [], fast: false, backup: false, gemini: true, local: false, groq: true });
+  const { lang, sites, fast, backup, gemini, local, groq, sfx } = await chrome.storage.local.get({ lang: "Auto", sites: [], fast: false, backup: false, gemini: true, local: false, groq: true, sfx: true });
 
   const paint = () => {
     $("toggle").textContent = on ? "ON (this tab)" : "OFF";
@@ -36,6 +36,33 @@ const $ = (id) => document.getElementById(id);
   $("lang").value = lang;
   $("fast").checked = fast;
   $("fast").onchange = () => chrome.storage.local.set({ fast: $("fast").checked });
+  $("sfx").checked = sfx;
+  $("sfx").onchange = async () => {
+    await chrome.storage.local.set({ sfx: $("sfx").checked });
+    chrome.tabs.sendMessage(tab.id, { type: "restart" }).catch(() => {});
+  };
+  const ask = async (type, done) => {
+    try {
+      const r = await chrome.tabs.sendMessage(tab.id, { type });
+      $("cleared").textContent = r?.error || done(r);
+    } catch { $("cleared").textContent = "Refresh the chapter tab, then try again."; }
+  };
+  $("redo").onclick = () => ask("redoVisible", r => !r?.on ? "Turn translation on first." :
+    r.count ? `Translating ${r.count} visible page(s) again.` : "No finished pages on screen.");
+  // Deleting cannot be undone: needs a second click within 4 seconds.
+  let armed = null;
+  const disarm = () => { clearTimeout(armed); armed = null; $("forget").textContent = "Clear this chapter"; };
+  $("forget").onclick = async () => {
+    if (!armed) {
+      $("forget").textContent = "Click again to delete";
+      armed = setTimeout(disarm, 4000);
+      return;
+    }
+    disarm();
+    $("forget").disabled = true;
+    await ask("forgetChapter", r => `Cleared ${r.pages} page(s)` + (r.failed ? `, ${r.failed} file(s) in use` : "") + ". Translating again.");
+    $("forget").disabled = false;
+  };
   $("gem").checked = gemini;
   $("loc").checked = local;
   $("gem").onchange = () => { chrome.storage.local.set({ gemini: $("gem").checked }); serverStatus(); };

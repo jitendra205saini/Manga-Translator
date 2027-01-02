@@ -10,6 +10,7 @@ import re
 import statistics
 import tempfile
 import time
+import unicodedata
 from collections import OrderedDict
 
 from PIL import Image, ImageChops
@@ -571,6 +572,11 @@ async def _detect_lang(img, dets):
     return lang, (await _ocr(img, lang) or [])  # asli lines poore page se (art ka text bhi)
 
 
+def _variant(lang_choice, sfx):
+    """SFX band wale pages alag save hote hain: switch badalne par galat page cache se na aaye."""
+    return lang_choice if sfx else lang_choice + "-nosfx"
+
+
 def _url_key(url, lang_choice):
     return "u" + hashlib.md5(url.encode("utf-8", "ignore")).hexdigest() + "_" + lang_choice + "_" + CACHE_VERSION
 
@@ -677,9 +683,9 @@ async def _cached(key):
     return await asyncio.shield(task)
 
 
-async def url_cached(url, lang_choice="Auto"):
+async def url_cached(url, lang_choice="Auto", sfx=True):
     """Isi image URL ka translation pehle ho chuka (jaise agla chapter pehle se)? Download bhi nahi karna padta."""
-    hit = await _cached(_url_key(url, lang_choice)) if url else None
+    hit = await _cached(_url_key(url, _variant(lang_choice, sfx))) if url else None
     if hit:
         print("[cache] URL se mila (pehle se translate)")
         llm.usage_bump("cached")
@@ -740,12 +746,13 @@ def _request_key(raw, lang_choice, prev_raws, next_raws):
 
 
 async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="", fresh=False,
-                         prev_raws=None, next_raws=None, backup=False):
-    digest, suffix = await asyncio.to_thread(_request_key, raw, lang_choice, prev_raws, next_raws)
+                         prev_raws=None, next_raws=None, backup=False, sfx=True):
+    saved_as = _variant(lang_choice, sfx)
+    digest, suffix = await asyncio.to_thread(_request_key, raw, saved_as, prev_raws, next_raws)
     # Explicit retries bypass saved results, but identical concurrent clicks
     # in the same chapter should start only one new translation.
     job_key = (digest, suffix, page_url, fast, backup) if fresh else (digest, suffix)
-    args = (raw, digest, suffix, lang_choice, page_url, fast, fresh, prev_raws, next_raws, backup)
+    args = (raw, digest, suffix, lang_choice, page_url, fast, fresh, prev_raws, next_raws, backup, sfx)
     task = _raw_jobs.get(job_key)
     if task is None:
         task = asyncio.create_task(_resolve_page(*args))
@@ -758,13 +765,13 @@ async def translate_page(raw, lang_choice="Auto", page_url="", fast=False, url="
 
         task.add_done_callback(finished)
     key, result = await asyncio.shield(task)
-    ukey = _url_key(url, lang_choice) if url else None
+    ukey = _url_key(url, saved_as) if url else None
     await _save_url(ukey, key, result)
     return result
 
 
 async def _resolve_page(raw, digest, suffix, lang_choice, page_url, fast, fresh,
-                        prev_raws, next_raws, backup):
+                        prev_raws, next_raws, backup, sfx=True):
     pixel_key = _pixel_keys.get(digest)
     img = None
     if pixel_key is None or fresh:
@@ -795,7 +802,7 @@ async def _resolve_page(raw, digest, suffix, lang_choice, page_url, fast, fresh,
     try:
         if img is None:
             img, _ = await asyncio.to_thread(_decode_page, raw)
-        result = await _translate_page(img, lang_choice, page_url, fast, prev_raws, next_raws, backup)
+        result = await _translate_page(img, lang_choice, page_url, fast, prev_raws, next_raws, backup, sfx)
         if _cacheable(result):
             async with _write_lock(key):
                 await _store_page(key, result)
@@ -883,8 +890,59 @@ def _edit_sync(key, revision, changes):
     return result
 
 
-async def edit_page(url, lang, revision, changes):
-    key = await asyncio.to_thread(_editor_key, _url_key(url, lang))
+def _page_head(key):
+    """Ek page ki saari files (language, SFX, padosi tukde) ka saanjha hissa."""
+    parts = key.split("_")
+    return "_".join(parts[:2]) if parts[0] == "p" else parts[0]
+
+
+def _forget_files(urls):
+    from cache_tools import _name, write_lock
+    lookups = {"u" + hashlib.md5(u.encode("utf-8", "ignore")).hexdigest() for u in urls}
+    try:
+        names = [n for n in os.listdir(CACHE_DIR) if _name.fullmatch(n)]
+    except FileNotFoundError:
+        names = []
+    heads, found = set(lookups), set()
+    for name in names:
+        head = _page_head(name.split(".")[0])
+        if head in lookups:
+            found.add(head)
+            page = _disk_get(name.split(".")[0], follow=False, editing=True) or {}
+            if isinstance(page.get("page_key"), str):
+                heads.add(_page_head(page["page_key"]))
+    freed = failed = 0
+    for name in names:
+        if _page_head(name.split(".")[0]) not in heads:
+            continue
+        path = os.path.join(CACHE_DIR, name)
+        try:
+            with write_lock:
+                size = os.path.getsize(path)
+                os.unlink(path)
+            freed += size
+        except FileNotFoundError:
+            pass
+        except OSError:
+            failed += 1
+    return heads, found, freed, failed
+
+
+async def forget_pages(urls):
+    """Sirf in images ka saved translation hatao (disk + RAM). Baaki chapters waise hi rehte hain."""
+    heads, found, freed, failed = await asyncio.to_thread(_forget_files, urls)
+    hit = {id(v) for k, v in _cache.items() if _page_head(k) in heads}
+    for key, value in list(_cache.items()):
+        if _page_head(key) in heads or id(value) in hit:
+            if key.startswith("u") and _page_head(key) in heads:
+                found.add(_page_head(key))
+            del _cache[key]
+    print(f"[cache] {len(found)} page hataye, {freed // 1024} KB")
+    return {"pages": len(found), "bytes": freed, "failed": failed}
+
+
+async def edit_page(url, lang, revision, changes, sfx=True):
+    key = await asyncio.to_thread(_editor_key, _url_key(url, _variant(lang, sfx)))
     async with _write_lock(key):
         result = await asyncio.to_thread(_edit_sync, key, revision, changes)
         if result.get("edited"):
@@ -1003,6 +1061,8 @@ def _expand_seam(page, stitched, dets, prev_raws, next_raws):
 
 
 _SOUNDS = {"TAK": "टक!", "TAT": "टप!", "HALT": "रुक!", "SWISH": "स्विश!",
+           "HOP": "फुदक!", "BURP": "डकार!", "FLINCH": "चौंक!",
+           "BZZT": "भन्न!", "MUMBLE": "बड़बड़!",
            "FWOOSH": "फूँऽ!", "FWISH": "स्विश!",
            "CLACK": "खटाक!", "THUNK": "धप्प!", "KLANG": "टनन्!", "SLAM": "धड़ाम!",
            "TAP": "टप!", "THWUMP": "धप्प!", "CRACK": "कड़ाक!", "RUMBLE": "गड़गड़!",
@@ -1039,20 +1099,73 @@ def _cry(text):
     return bool(re.fullmatch(r"UGH[,\s]+AH[!.…]*", (text or "").strip().upper()))
 
 
+def _fragmented_sound(text):
+    """Candidate only. A split read must agree with a normal OCR read."""
+    token = unicodedata.normalize("NFKC", text or "").strip().rstrip("!.…")
+    if not re.fullmatch(r"[A-Z]{1,6}(?:[\s‐‑–—-]+[A-Z]{1,6}){1,3}", token):
+        return ()
+    joined = re.sub("[^A-Z]", "", token)
+    return (joined,) if joined in _SOUNDS else ()
+
+
 def _retry_sound(crop):
     try:
         reads = paddle_ocr.english_sound_reads(crop)
     except Exception:
         return ""
     votes = {}
+    direct = set()
     for word, score in reads:
-        beats = _sound_beats(word)
+        beats = _sound_beats(unicodedata.normalize("NFKC", word or ""))
+        if beats and score >= .86:
+            direct.add(beats)
+        elif not beats:
+            beats = _fragmented_sound(word)
         if beats and score >= .86:
             votes.setdefault(beats, []).append(score)
     if len(votes) != 1:
         return ""
     beats, scores = next(iter(votes.items()))
-    return " ".join(beats) if len(scores) >= 2 and max(scores) >= .94 else ""
+    return " ".join(beats) if beats in direct and len(scores) >= 2 and max(scores) >= .94 else ""
+
+
+def _join_seam_sounds(img, groups, seams):
+    """Join two known sound fragments only after a whole-crop OCR consensus."""
+    for seam in seams:
+        fragments = []
+        for g in groups:
+            if not _artwork(g) or g.get("confirmed_sound"):
+                continue
+            text = unicodedata.normalize("NFKC", g.get("text") or "").strip().rstrip("!.…")
+            if re.fullmatch("[A-Z]{1,7}", text) and not _sound_key(text):
+                fragments.append((g,text))
+        pairs = []
+        for upper,head in fragments:
+            x,y,r,b = upper["box"]
+            if abs(b-seam) > 14 or y >= seam-8:
+                continue
+            for lower,tail in fragments:
+                l,t,u,v = lower["box"]
+                if abs(t-seam) > 14 or v <= seam+8 or abs(t-b) > 18:
+                    continue
+                word = head+tail
+                box = (min(x,l),y,max(r,u),v)
+                if (word not in _SOUNDS or min(r,u)-max(x,l) < .45*min(r-x,u-l)
+                        or not _sound_shape(box[2]-box[0],v-y)):
+                    continue
+                if any(g is not upper and g is not lower and _overlap_frac(g["box"],box) > .1
+                       for g in groups):
+                    continue
+                pairs.append((upper,lower,word,box))
+        if len(pairs) != 1 or not paddle_ocr.available("en"):
+            continue
+        upper,lower,word,box = pairs[0]
+        if _retry_sound(img.crop(box)) != word:
+            continue
+        merged = dict(upper, box=box, text=word, confirmed_sound=True,
+                      lines=upper.get("lines", []) + lower.get("lines", []))
+        groups = [merged if g is upper else g for g in groups if g is not lower]
+    return groups
 
 
 def _recover_repeats(img, keep, weak):
@@ -1137,6 +1250,8 @@ def _sound_shape(w, h):
 def _noisy_sound(text):
     # Only retry isolated uppercase fragments resembling known effects.
     token = text.strip().rstrip("!.…")
+    if _fragmented_sound(token) and not _sound_key(token):
+        return True
     if not re.fullmatch(r"[A-Z0-9|]{3,16}", token) or _sound_key(token):
         return False
     return any(len(key) == len(token) and sum(a != b for a,b in zip(key, token)) == 1
@@ -1315,6 +1430,23 @@ def _korean_effects(img, groups):
             g["text"] = key
 
 
+def _drawn_sound(g, lang):
+    """SFX switch band: art par bani awaaz (bubble ke bahar). Dialogue aur caption kabhi nahi."""
+    if not _artwork(g):
+        return False
+    text = (g.get("text") or "").strip()
+    if (g.get("_ko_sound") or g.get("confirmed_sound") or g.get("repeat")
+            or _sound_key(text) or _cry(text)):
+        return True
+    if lang != "en" or not text:
+        return False
+    if (HANGUL.search(text) or KANA.search(text)) and not re.search(r"[A-Za-z]{3}", text):
+        return True
+    # "KWAJIK", "SHAAAK!": akela shabd jo English dictionary mein nahi
+    word = re.fullmatch(r"([A-Za-z]{3,24})[!?.…~]*", text)
+    return bool(word) and backup_api.unknown_word(word[1])
+
+
 def _sound_fallback(group, translated):
     """Rescue standalone artwork sounds only when no Hindi was supplied."""
     if not _artwork(group):
@@ -1333,7 +1465,8 @@ def _sound_fallback(group, translated):
     return llm.SFX_MARK + " ".join(_SOUNDS[key].rstrip("!") for key in beats) + "!"
 
 
-async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next_raws=None, backup=False):
+async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next_raws=None, backup=False,
+                          sfx=True):
     t0 = time.time()
     own_w, own_h = img.size
     page = img
@@ -1350,7 +1483,8 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
         raise RuntimeError("Bubble detector model nahi mila. Installer / SETUP.bat dobara chalao.")
     # GPU (DirectML) par detector, PaddleOCR, manga-ocr ek saath chale to onnxruntime crash: isliye lock mein
     async with _ocr_lock:
-        dets = await asyncio.to_thread(_detect_with_sounds, img)
+        # SFX band: awaaz dhoondhne wale extra OCR passes bhi nahi
+        dets = await asyncio.to_thread(_detect_with_sounds if sfx else detector.detect, img)
         if L == SEAM_CTX or R == SEAM_CTX:
             stitched, dets = await asyncio.to_thread(_expand_seam, page, stitched, dets, prev_raws, next_raws)
             img, L, R, n_prev, n_next = stitched
@@ -1406,6 +1540,9 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
             lang, lines = "en", (await _ocr(img, "en") or [])
             groups, lang = await asyncio.to_thread(ml_groups, img, lines, "en", dets, strip=(L, own_h))
         had_groups = bool(groups)
+        if lang == "en" and (L or R):
+            seams = [edge for edge in (L, L+own_h) if 0 < edge < img.height]
+            groups = await asyncio.to_thread(_join_seam_sounds, img, groups, seams)
         groups = await _screen_artwork(img, groups, lang)
         if had_groups and not groups and not (L or R):
             return {"image": None, "lang": lang, "bubbles": 0, "no_text": True}
@@ -1415,6 +1552,10 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
             await asyncio.to_thread(_reocr_paddle, img, groups)
         if lang in ("en", "ko") and groups:
             await asyncio.to_thread(_korean_effects, img, groups)
+        if not sfx and groups:
+            groups = [g for g in groups if not _drawn_sound(g, lang)]
+            if not groups and not (L or R):
+                return {"image": None, "lang": lang, "bubbles": 0, "no_text": True}
     if not groups and (L or R):
         # apna koi bubble nahi, par padosi ka kata bubble is par chipkana pad sakta hai: asli image hi lauta do
         result = {"image": await asyncio.to_thread(_encode_strip, img, L, own_h), "lang": lang, "bubbles": 0, "provider": "none"}
@@ -1461,6 +1602,8 @@ async def _translate_page(img, lang_choice, page_url, fast, prev_raws=None, next
             hindi = [_sound_fallback(g, h) for g, h in zip(groups, hindi)]
         hindi = [llm.SFX_MARK + g["_ko_sound"] + "!" if g.get("_ko_sound") else h
                  for g, h in zip(groups, hindi)]
+        if not sfx:  # AI ne image dekh kar jise SFX kaha: khaali = original art wapas
+            hindi = ["" if _artwork(g) and llm.SFX_MARK in (h or "") else h for g, h in zip(groups, hindi)]
         result = await asyncio.to_thread(
             _render_page, img, groups, hindi, pre, lang, provider, own_w, own_h, L, R, n_prev, n_next)
         for g, h in zip(groups, hindi):
@@ -1508,30 +1651,37 @@ def _review_dialogue(groups, hindi, rows, pre, out, original=None):
             warn(i, "Text did not fit")
             continue
         spans.extend((t, b, l, r, i) for l, t, r, b in rows[i])
-        # On light bubbles, count original dark strokes that survived both
-        # cleanup and lettering. Skip textured art and oversized OCR boxes.
+        # Inspect the OCR region, not the entire bubble and its outline.
         if not re.search(r"[A-Za-z]{3}", source):
             continue
-        x, y, r, b = map(int, g.get("bbox") or g["box"])
+        x, y, r, b = map(int, g["box"])
         if not (0 <= x < r <= out.width and 0 <= y < b <= out.height
                 and (r-x)*(b-y) <= 200000):
             continue
         orig = pre[0][y:b, x:r]
         gray = cv2.cvtColor(orig, cv2.COLOR_RGB2GRAY)
-        if np.count_nonzero(gray > 200) < gray.size * .65:
+        light = np.count_nonzero(gray > 200) >= gray.size * .65
+        if not light and np.count_nonzero(gray < 55) < gray.size * .65:
             continue
-        ink = gray < 95
+        ink = gray < 95 if light else gray > 160
         count = np.count_nonzero(ink)
         if count < 40:
             continue
-        left = ink & (cv2.cvtColor(pre[1][y:b, x:r], cv2.COLOR_RGB2GRAY) < 95)
-        if np.count_nonzero(left) < .25 * count:
+        cleaned = cv2.cvtColor(pre[1][y:b, x:r], cv2.COLOR_RGB2GRAY)
+        left = ink & (cleaned < 95 if light else cleaned > 160)
+        # At a strip seam real letters can be clipped by the image itself.
+        seam = y <= 2 or b >= out.height-2
+        threshold = .10 if seam else .25
+        if np.count_nonzero(left) < threshold * count:
             continue
         final = np.asarray(out.crop((x, y, r, b)))
         unchanged = left & np.all(final == orig, axis=2)
-        if np.count_nonzero(unchanged) >= .25 * count:
+        if np.count_nonzero(unchanged) >= threshold * count:
             stats = cv2.connectedComponentsWithStats(unchanged.astype(np.uint8))[2][1:]
-            if np.count_nonzero((stats[:, 4] >= 7) & (stats[:, 3] >= 5)) >= 3:
+            interior = ((stats[:,0] > 0) & ((stats[:,1] > 0) | (y <= 2))
+                        & (stats[:,0]+stats[:,2] < r-x)
+                        & ((stats[:,1]+stats[:,3] < b-y) | (b >= out.height-2)))
+            if np.count_nonzero(interior & (stats[:, 4] >= 7) & (stats[:, 3] >= 5)) >= (2 if seam else 3):
                 warn(i, "Possible original lettering")
 
     for idx, reason in llm._page_issues(groups, hindi, original).items():

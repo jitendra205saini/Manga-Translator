@@ -13,6 +13,51 @@ from PIL import Image, ImageDraw
 
 
 class Rendering(unittest.TestCase):
+    def test_seam_cleanup_handles_touching_letters_and_preserves_frame(self):
+        for bg, ink in ((255,0), (0,255)):
+            for bottom in (False,True):
+                src = np.full((90,220,3),bg,np.uint8)
+                src[:,8:11] = ink
+                src[40:43,:] = ink
+                for x,w in ((30,18),(60,18),(90,50)):
+                    r.cv2.rectangle(src,(x,1),(x+w-1,23),(ink,)*3,2)
+                if bottom:
+                    src = src[::-1].copy()
+                y = 40 if bottom else 0
+                group = dict(box=(6,y,206,y+50),text="THROUGH",thickness=22)
+                arr = src.copy()
+                r._clean_seam_letters(arr,src,group,(0,y,212,y+50),(bg,)*3)
+                check = arr[::-1] if bottom else arr
+                self.assertTrue((check[:26,24:145] == bg).all())
+                np.testing.assert_array_equal(arr[:,:20],src[:,:20])
+                self.assertTrue((check[40:43] == ink).all())
+
+    def test_seam_cleanup_leaves_isolated_marks_and_coloured_art(self):
+        group = dict(box=(0,0,160,70),text="HELLO",thickness=20)
+        for count,colour in ((2,(0,0,0)),(4,(200,0,0))):
+            src = np.full((70,160,3),255,np.uint8)
+            for i in range(count):
+                r.cv2.rectangle(src,(15+30*i,1),(30+30*i,21),colour,2)
+            arr = src.copy()
+            r._clean_seam_letters(arr,src,group,group["box"],(255,)*3)
+            np.testing.assert_array_equal(arr,src)
+
+    def test_shared_ocr_intersection_has_one_owner(self):
+        boxes = [(30,20,150,90),(90,20,210,90)]
+        plans = [("mask", box, np.ones((110,220),np.uint8), x,0,None,20)
+                 for box,x in zip(boxes,(0,20))]
+        r._split_shared(plans, [dict(kind="bubble",box=b) for b in boxes])
+        left, right = plans[0][2][:,20:], plans[1][2][:,:200]
+        self.assertTrue((left+right == 1).all())
+        self.assertTrue(left[50,85] and right[50,115])
+
+    def test_small_reply_keeps_its_partition(self):
+        boxes = [(4,10,24,50),(40,10,370,50)]
+        plans = [("mask", b, np.ones((70,400),np.uint8),0,0,None,20) for b in boxes]
+        r._split_shared(plans, [dict(kind="bubble",box=b) for b in boxes])
+        self.assertFalse(plans[0][2][:,40:].any())
+        self.assertTrue(plans[0][2][10:50,4:24].all())
+
     def test_adjacent_lobe_does_not_steal_dialogue(self):
         mask = np.zeros((150,360), np.uint8)
         r.cv2.ellipse(mask,(75,75),(71,65),0,0,360,1,-1)
@@ -145,11 +190,59 @@ class Rendering(unittest.TestCase):
         self.assertEqual((thin, thick), (b"Regular", b"ExtraBold"))
         self.assertLess(narrow, wide)
 
+    def test_vertical_sound_gradient_ignores_background_and_rejects_mixed_columns(self):
+        patch = np.full((120,200,3), 55, np.uint8)
+        mask = np.zeros((120,200),np.uint8)
+        for x in (10,80,150):
+            mask[10:110,x:x+30] = 1
+            patch[10:110,x:x+30] = np.linspace([245,20,75],[250,160,120],100)[:,None,:]
+        palette = r._vertical_sound_palette(patch,mask)
+        self.assertLess(int(palette[15,0,1]),40)
+        self.assertGreater(int(palette[105,0,1]),140)
+        patch[10:110,10:40] = (40,40,230)
+        self.assertIsNone(r._vertical_sound_palette(patch,mask))
+
+    def test_one_pixel_rim_and_weight_retry(self):
+        ink = np.zeros((130,80),np.uint8)
+        ink[15:115,25:39] = 1
+        white = (r.cv2.dilate(ink,None)-ink)*255
+        self.assertEqual(r._rim_style(ink,white,100)[1],1)
+        self.assertIsNone(r._weight_retry(b"Bold",18,17))
+        self.assertEqual(r._weight_retry(b"Bold",12,22),b"Regular")
+        self.assertEqual(r._weight_retry(b"Medium",15,10),b"Bold")
+
     def test_three_outlined_letters_allow_curve(self):
         xs = np.array([30, 100, 170])
         curves = r._sound_envelope(xs, [12,0,12], [65]*3, 200, 77, outlined=True)
         self.assertLess(curves[100,0], curves[0,0])
         self.assertIsNone(r._sound_envelope(xs, [12,0,12], [65]*3, 200, 77))
+
+    def test_light_sound_preserves_coloured_rim_and_distant_art(self):
+        patch = np.full((140,250,3), (44,44,54), np.uint8)
+        patch[:7,::2] = (100,170,110)
+        for x in (23,94,165):
+            r.cv2.ellipse(patch,(x+25,70),(21,43),0,0,360,(96,26,48),16)
+            r.cv2.ellipse(patch,(x+25,70),(21,43),0,0,360,(250,250,250),10)
+        group = dict(kind="free",text="BZZT",box=(0,0,250,140),thickness=24)
+        image = Image.fromarray(patch)
+        result = r.render_ml(image,[group],["\x01भन्न!"],
+            pre=(patch,patch.copy(),[("box",group["box"],None,0,0,(44,44,54),24)]))
+        pixels = np.asarray(result)
+        self.assertGreater(np.all(pixels == (96,26,48),axis=2).sum(),200)
+        self.assertGreater(np.all(pixels == (250,250,250),axis=2).sum(),300)
+        np.testing.assert_array_equal(pixels[:7],patch[:7])
+        self.assertFalse(np.array_equal(pixels,patch))
+
+    def test_contrast_sound_accepts_cut_top_and_rejects_inconsistent_edges(self):
+        patch = np.full((140,250,3), 145, np.uint8)
+        for x,y in ((32,0),(115,14),(198,26)):
+            r.cv2.line(patch,(x,y),(x+8,y+82),(255,)*3,19)
+            r.cv2.line(patch,(x,y),(x+8,y+82),(15,)*3,11)
+        self.assertIsNotNone(r._outlined_gradient(patch,"धड़ाम!"))
+        patch[:,160:][patch[:,160:,0] == 255] = 145
+        self.assertIsNone(r._contrast_sound(patch))
+        noise = np.random.default_rng(3).integers(0,256,patch.shape,dtype=np.uint8)
+        self.assertIsNone(r._contrast_sound(noise))
 
     def test_outline_repair_preserves_outer_texture(self):
         patch = np.full((140, 240, 3), 85, np.uint8)

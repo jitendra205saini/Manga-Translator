@@ -699,7 +699,38 @@
   const fresh = new WeakSet();
   function redo(srcUrl) {
     const img = [...document.images].find((i) => i.src === srcUrl || i.currentSrc === srcUrl);
-    if (!img) return false;
+    return img ? redoImage(img) : false;
+  }
+  // Popup: every finished page that is currently visible.
+  function redoVisible() {
+    const shown = [...originals.keys(), ...empty.keys()].filter(img => {
+      const r = img.getBoundingClientRect();
+      return img.isConnected && Math.min(r.bottom, innerHeight) - Math.max(r.top, 0) > 40;
+    });
+    shown.forEach(redoImage);
+    return shown.length;
+  }
+  // Settings or saved pages changed: start this chapter again in place.
+  function restart() {
+    const whole = wholeChapter;
+    stop();
+    if (!on) return;
+    start();
+    if (whole) { wholeChapter = whole; scan(); }
+  }
+  async function forgetChapter() {
+    const urls = new Set(processedUrl === location.href ? processed : []);
+    for (const o of originals.values()) urls.add(o.url);
+    for (const src of empty.values()) urls.add(src);
+    for (const img of [...queue, ...deferredPages]) urls.add(sourceOf(img));
+    const list = [...urls].filter(u => /^https?:/.test(u)).slice(0, 3000);
+    if (!list.length) return {error:"No pages found in this tab."};
+    const result = await chrome.runtime.sendMessage({type:"forgetPages", urls:list});
+    if (!result || result.error) return result || {error:"Could not clear this chapter."};
+    restart();
+    return result;
+  }
+  function redoImage(img) {
     const o = originals.get(img);
     if (o) {
       recent.delete(o.url);
@@ -1204,6 +1235,21 @@
     if (msg.type === "redo") {
       sendResponse({ ok: on && redo(msg.srcUrl) });
       return;
+    }
+    if (msg.type === "redoVisible") {
+      sendResponse({ count: on ? redoVisible() : 0, on });
+      return;
+    }
+    if (msg.type === "restart") {
+      if (on) restart();
+      sendResponse({ ok: on });
+      return;
+    }
+    if (msg.type === "forgetChapter") {
+      if (!on) { sendResponse({error:"Turn translation on first."}); return; }
+      if (library.busy) { sendResponse({error:"Wait until the chapter is saved."}); return; }
+      forgetChapter().then(sendResponse).catch(e => sendResponse({error:e.message}));
+      return true;
     }
     if (msg.type === "progress") {
       const done = [...originals.keys(), ...empty.keys()].filter(i => i.isConnected).length;

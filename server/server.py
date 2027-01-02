@@ -115,6 +115,7 @@ class TranslateRequest(BaseModel):
     gemini: bool | None = None  # popup switch: Gemini chalaye (None = purana extension, jaisa hai waisa)
     local: bool | None = None   # popup switch: PC par local AI (IndicTrans2, English)
     groq: bool | None = None    # popup switch: Groq
+    sfx: bool = True     # popup switch: art par bane sound effects bhi Hindi mein
 
 
 def download_image(url, referer):
@@ -257,18 +258,29 @@ class EditRequest(BaseModel):
     lang: str = Field(max_length=32)
     revision: str = Field(pattern="^[a-f0-9]{24}$")
     changes: dict[int, str] = Field(default_factory=dict, max_length=200)
+    sfx: bool = True
+
+
+class ForgetRequest(BaseModel):
+    urls: list[str] = Field(min_length=1, max_length=3000)
 
 
 @app.post("/edit")
 async def edit(req: EditRequest):
-    return await translator.edit_page(req.url, req.lang, req.revision, req.changes)
+    return await translator.edit_page(req.url, req.lang, req.revision, req.changes, req.sfx)
+
+
+@app.post("/forget")
+async def forget(req: ForgetRequest):
+    """Popup: sirf khule chapter ka saved translation hatao."""
+    return await translator.forget_pages(req.urls)
 
 
 @app.post("/translate")
 async def translate(req: TranslateRequest):
     try:
         if req.url and not req.fresh:
-            hit = await translator.url_cached(req.url, req.lang)
+            hit = await translator.url_cached(req.url, req.lang, req.sfx)
             if hit and not translator.needs_edges(hit, req.prev_images, req.next_images):
                 return hit
         if req.cacheOnly:
@@ -287,7 +299,7 @@ async def translate(req: TranslateRequest):
             llm.PREFS["local"] = req.local
         nb = lambda xs: [base64.b64decode(x.split(",", 1)[-1]) for x in xs] or None
         return await translator.translate_page(raw, req.lang, req.page_url, req.fast, req.url, req.fresh,
-                                               nb(req.prev_images), nb(req.next_images), req.backup)
+                                               nb(req.prev_images), nb(req.next_images), req.backup, req.sfx)
     except llm.GeminiBusy as e:
         print("[gemini] busy: page 30s baad dobara")
         return {"error": str(e), "retry_after": 30, "busy": True}

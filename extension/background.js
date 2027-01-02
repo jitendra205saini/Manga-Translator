@@ -18,7 +18,7 @@ async function setBadge(tabId, on) {
 const hostOf = (url) => { try { return new URL(url).hostname; } catch (e) { return ""; } };
 
 async function getSettings() {
-  const r = await chrome.storage.local.get({ lang: "Auto", sites: [], fast: false, backup: false, gemini: true, local: false, groq: true });
+  const r = await chrome.storage.local.get({ lang: "Auto", sites: [], fast: false, backup: false, gemini: true, local: false, groq: true, sfx: true });
   return r;
 }
 
@@ -171,7 +171,7 @@ async function handleTranslate(msg, tab) {
   if (!tab || !(await isOn(tab.id))) return { error: "translation is OFF for this tab" };
   const st = await getSettings();
   const base = { lang: st.lang, fast: !!st.fast, page_url: tab.url || "", url: msg.url || "", fresh: !!msg.fresh, backup: !!st.backup,
-                 gemini: st.gemini !== false, local: !!st.local, groq: st.groq !== false };
+                 gemini: st.gemini !== false, local: !!st.local, groq: st.groq !== false, sfx: st.sfx !== false };
 
   // agla chapter pehle se translate ho chuka: download/upload ke bina seedha
   if (msg.url && !msg.fresh && !msg.checked) {
@@ -248,15 +248,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "editPage" && tab) {
     (async () => {
       if (!(await isOn(tab.id))) throw Error("Turn translation on first.");
-      const {lang} = await getSettings();
+      const {lang, sfx} = await getSettings();
       const response = await fetch(SERVER + "/edit", {
         method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({url:msg.url, lang, revision:msg.revision, changes:msg.changes || {}}),
+        body:JSON.stringify({url:msg.url, lang, sfx: sfx !== false, revision:msg.revision, changes:msg.changes || {}}),
         signal:AbortSignal.timeout(90000)
       });
       if (!response.ok) throw Error("Cannot edit this page. Check the local server version.");
       return response.json();
     })().then(sendResponse).catch(e => sendResponse({error:e.message}));
+    return true;
+  }
+  if (msg.type === "forgetPages" && tab) {
+    fetch(SERVER + "/forget", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({urls:msg.urls}), signal:AbortSignal.timeout(30000)
+    }).then(r => r.ok ? r.json() : Promise.reject(Error("Update the local server to clear a chapter.")))
+      .then(sendResponse)
+      .catch(e => sendResponse({error:e.name === "TypeError" ? "Cannot reach the local server." : e.message}));
     return true;
   }
   if (msg.type === "libraryPage" || msg.type === "libraryBook") {

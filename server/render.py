@@ -631,6 +631,57 @@ def _bubble_shape(arr, bbox, bg, text_box=None):
     return cv2.erode(filled, np.ones((3, 3), np.uint8), iterations=2)
 
 
+def _clean_seam_letters(arr, orig, group, ebox, bg):
+    """Recover a line of glyphs excluded by the usual edge-blob protection."""
+    x,y,r,b = group["box"]
+    l,t,u,v = ebox
+    thickness = float(group["thickness"])
+    if (not 8 <= thickness <= 100 or (u-l)*(v-t) > 200000
+            or max(bg)-min(bg) > 12 or not (min(bg) >= 235 or max(bg) <= 20)
+            or not re.search(r"[A-Za-z]{3}", group.get("text") or "")):
+        return
+    tile = arr[t:v,l:u]
+    gray = cv2.cvtColor(tile, cv2.COLOR_RGB2GRAY)
+    light = min(bg) >= 235
+    surviving = gray < 95 if light else gray > 160
+    if np.count_nonzero(surviving) < 20:
+        return
+    source = orig[t:v,l:u]
+    level = cv2.cvtColor(source, cv2.COLOR_RGB2GRAY)
+    delta = cv2.absdiff(level, np.full_like(level, int(luminance(bg))))
+    if np.count_nonzero(delta <= 15) < .70 * delta.size:
+        return
+    # Classify whole source components, even after the first pass broke up
+    # their strokes. A contour crossing either lateral edge is never a letter.
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((delta > 35).astype(np.uint8))
+    candidates = []
+    for k,(a,c,w,h,n) in enumerate(stats[1:], 1):
+        if (a < 2 or a+w > u-l-2 or a+l < x-3 or a+w+l > r+3
+                or not .35*thickness <= h <= 1.7*thickness
+                or not 2 <= w <= 2.6*thickness or n < 10 or n > .85*w*h
+                or w > 3*h or (c <= 1 and c+h >= v-t-1)):
+            continue
+        if not ((y <= 2 and c <= .35*thickness) or
+                (b >= len(arr)-2 and v-t-c-h <= .35*thickness)):
+            continue
+        candidates.append((k,c+h/2,h))
+    if not 3 <= len(candidates) <= 100:
+        return
+    accepted = [k for k,mid,h in candidates if sum(
+        abs(mid-other) <= .32*thickness and .55*h <= height <= 1.8*h
+        for _,other,height in candidates) >= 3]
+    if not accepted:
+        return
+    letters = np.isin(labels, accepted)
+    if not (letters & surviving).any():
+        return
+    pixels = source[letters]
+    if np.count_nonzero(np.ptp(pixels, axis=1) > 28) > .08*len(pixels):
+        return
+    clean = cv2.dilate(letters.astype(np.uint8), None, iterations=1).astype(bool)
+    tile[clean & (letters | (labels == 0))] = bg
+
+
 def erase_ml(img, groups, ready_sounds=None):
     """Translation se pehle hi saare text mitao (AI ke jawab ke intezaar ke saath-saath chalta hai).
     Return (orig_arr, erased_arr, plans) - plans[i] = group i ke likhne ki jagah."""
@@ -675,6 +726,8 @@ def erase_ml(img, groups, ready_sounds=None):
             m = inpaint.text_mask(arr, ebox, grow=3)
             if m is not None:
                 _erase(arr, ebox, m, bg, around=g["bbox"])
+            if not sample and (y0 <= 2 or y1 >= H-2):
+                _clean_seam_letters(arr, orig, g, ebox, bg)
             shape = _bubble_shape(arr, g["bbox"], bg, g["box"])
             if shape is not None:
                 # tight text box ke bahar bache letter ke tukde: bubble ke andar, text ke paas ke gehre pixel bhi mitao
@@ -774,20 +827,36 @@ def _split_shared(plans, groups):
             continue
         kind, ebox, mask, ox, oy, bg, thick = plan
         h, w = mask.shape
-        others = [b for j, b in enumerate(boxes) if j != i
+        others = [(j,b) for j, b in enumerate(boxes) if j != i
                   and b[0] < ox + w and b[2] > ox and b[1] < oy + h and b[3] > oy]
         if not others:
             continue
         own = _box_dist(boxes[i], ox, oy, w, h)
         keep = np.ones_like(mask, dtype=bool)
-        for b in others:
-            keep &= own <= _box_dist(b, ox, oy, w, h)
+        for j, b in others:
+            other = _box_dist(b, ox, oy, w, h)
+            keep &= own <= other
+            if j >= len(plans) or plans[j][0] != "mask":
+                continue
+            # Intersecting OCR rectangles both have distance zero. Assign
+            # tied pixels once, in page coordinates even for offset masks.
+            ys, xs = np.nonzero(keep & (own == other))
+            if len(xs):
+                a = boxes[i]
+                x, y = 2*(xs+ox), 2*(ys+oy)
+                da = (x-a[0]-a[2])**2 + (y-a[1]-a[3])**2
+                db = (x-b[0]-b[2])**2 + (y-b[1]-b[3])**2
+                keep[ys,xs] = da <= db if i < j else da < db
         new = (mask.astype(bool) & keep).astype(mask.dtype)
         for j, (left, top, right, bottom) in enumerate(boxes):
             if (j != i and groups[j].get("kind") == "free" and left < ox+w
                     and right > ox and top < oy+h and bottom > oy):
                 new[max(0,top-oy-4):bottom-oy+4, max(0,left-ox-4):right-ox+4] = 0
-        if new.sum() >= 0.15 * max(1, mask.sum()):  # bahut chhota bacha to purana hi (galat baantne se bachav)
+        # A short reply may own very little of an oversized shared bubble.
+        # Keep its partition if it still covers the original lettering.
+        l,t,r,b = boxes[i]
+        covered = new[max(0,t-oy):max(0,b-oy), max(0,l-ox):max(0,r-ox)].sum()
+        if new.sum() >= 0.15 * max(1, mask.sum()) or covered >= max(100, .75*(r-l)*(b-t)):
             plans[i] = (kind, ebox, new, ox, oy, bg, thick)
 
 
@@ -1260,33 +1329,145 @@ def _warp_sound(alpha, bounds, curves):
                      t+v*(b-t-1), cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT)
 
 
-def _rim_style(ink, white, glyph_height):
-    """Estimate relative stroke width at ridge pixels and sample the white rim."""
+def _ridge_width(ink):
     dist = cv2.distanceTransform(ink, cv2.DIST_L2, 5)
     ridge = dist[(dist >= 1.5) & (dist == cv2.dilate(dist, None))]
-    ratio = 2 * np.median(ridge) / glyph_height if ridge.size else .18
+    return float(2*np.median(ridge)) if ridge.size else 0
+
+
+def _weight_retry(weight, target, actual):
+    weights = (b"Regular", b"Medium", b"Bold", b"ExtraBold")
+    if abs(actual-target) <= max(2, .25*target):
+        return None
+    step = 2 if abs(actual-target) > .55*target else 1
+    index = weights.index(weight) + (step if actual < target else -step)
+    candidate = weights[max(0, min(index, len(weights)-1))]
+    return candidate if candidate != weight else None
+
+
+def _rim_style(ink, white, glyph_height, source_width=None):
+    """Estimate relative stroke width at ridge pixels and sample the white rim."""
+    if source_width is None:
+        source_width = _ridge_width(ink)
+    ratio = source_width / glyph_height if source_width else .18
     weight = (b"Regular" if ratio < .09 else b"Medium" if ratio < .13
               else b"Bold" if ratio < .18 else b"ExtraBold")
-    outside = cv2.distanceTransform(white, cv2.DIST_L2, 5)
-    peaks = (outside > 0) & (outside == cv2.dilate(outside, None))
-    samples = outside[peaks & (cv2.dilate(ink, None, iterations=6) > 0)]
-    rim = 2*np.median(samples) if samples.size else glyph_height*.03
-    return weight, int(np.clip(round(rim), 1, max(2, min(7, round(glyph_height*.055)))))
+    # Measure outward from the actual ink. Doubling the ridge radius of
+    # a white band rounds odd widths up and exaggerates a one-pixel rim.
+    limit = max(2, min(7, round(glyph_height*.055)))
+    distance = cv2.distanceTransform(1-ink, cv2.DIST_L2, 5)
+    rim = 0
+    for width in range(1, limit+1):
+        ring = (distance > width-.5) & (distance <= width+.5)
+        if not ring.any() or np.mean(white[ring] != 0) < .55:
+            break
+        rim = width
+    return weight, max(1, rim)
+
+
+def _vertical_sound_palette(patch, core):
+    """Use a page-aligned gradient only when strokes at the same y agree."""
+    h = patch.shape[0]
+    ys, xs = np.nonzero(core)
+    if len(ys) < 100 or ys[-1]-ys[0] < 32:
+        return None
+    # Sample bounded strips, avoiding both the outline and the artwork
+    # showing through letter counters. Interpolate missing rows.
+    samples = patch[ys,xs]
+    positions, colors = [], []
+    cuts = np.searchsorted(ys, np.linspace(ys[0],ys[-1]+1,17))
+    for lo,hi in zip(cuts,cuts[1:]):
+        if hi-lo >= 12:
+            positions.append((int(ys[lo])+int(ys[hi-1]))/2)
+            colors.append(np.median(samples[lo:hi],axis=0))
+    if len(colors) < 10 or np.ptp(colors,axis=0).max() < 28:
+        return None
+    rows = np.stack([np.interp(np.arange(h), positions, channel)
+                     for channel in np.asarray(colors).T],axis=1)
+    # Avoid turning a left-to-right palette into horizontal stripes.
+    if np.mean(np.max(np.abs(samples-rows[ys]),axis=1) > 22) > .10:
+        return None
+    return np.rint(rows).astype(np.uint8)[:,None,:]
+
+
+def _contrast_sound(patch):
+    """Find a row of high-contrast glyphs even when their rim is open."""
+    h,w = patch.shape[:2]
+    gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
+    for bright in (False, True):
+        binary = (gray > 208 if bright else gray < 87).astype(np.uint8)
+        if not .05 < binary.mean() < .52:
+            continue
+        _, labels, stats, _ = cv2.connectedComponentsWithStats(binary)
+        ids = [i for i,(x,y,a,b,n) in enumerate(stats) if i and x>1 and x+a<w-1
+               and b>.28*h and n>.008*w*h and .08 < n/(a*b) < .82]
+        if not 3 <= len(ids) <= 12:
+            continue
+        ink = np.isin(labels,ids).astype(np.uint8)
+        x,y,a,b = cv2.boundingRect(ink)
+        if a < .65*w or b < .45*h or np.sum(stats[ids,2]) > 1.65*a:
+            continue
+        # Require a consistent contrasting band around each separate glyph.
+        # Sample one pixel beyond the antialiased fringe.
+        expanded = cv2.dilate(ink,None,iterations=2)
+        band = (expanded - cv2.dilate(ink,None)).astype(bool)
+        if not band.any():
+            continue
+        color = np.median(patch[band],axis=0).astype(np.int16)
+        if (bright and luminance(color)>110) or (not bright and luminance(color)<200):
+            continue
+        similar = np.max(np.abs(patch.astype(np.int16)-color),axis=2) <= 42
+        if np.mean(similar[band]) < .65:
+            continue
+        for k in ids:
+            l,t,c,d,_ = stats[k]
+            region = np.s_[max(0,t-2):t+d+2,l-2:l+c+2]
+            own = cv2.dilate((labels[region]==k).astype(np.uint8),None,iterations=2)
+            edge = (own>0) & band[region]
+            if not edge.any() or similar[region][edge].mean() < .55:
+                break
+        else:
+            # A flat background matching the band needs no extra outline.
+            far = (cv2.dilate(ink,None,iterations=8)-cv2.dilate(ink,None,iterations=6))>0
+            if not far.any():
+                continue
+            contrast = np.max(np.abs(np.median(patch[far],axis=0)-color))
+            if contrast < 15 and np.percentile(np.abs(patch[far]-color),90)>30:
+                continue
+            return labels,stats,ids,similar.astype(np.uint8),tuple(map(int,color)),contrast
+    return None
 
 
 def _outlined_gradient(patch, text):
-    """Recover lettering enclosed by distinct white rims, including grey gradients."""
-    from PIL import Image
+    """Prefer enclosed lettering, then try a measured contrasting outline."""
     h, w = patch.shape[:2]
     if min(h,w) < 75 or h*w > 400000:
         return None
     white = cv2.inRange(patch, (205,)*3, (255,)*3)
+    # On dark backgrounds the holes in white letters can look like dark
+    # glyphs with white outlines. Check for a coloured outer band first.
+    checked = False
+    if .065 < cv2.countNonZero(white)/(w*h) < .45 and np.median(patch[::6,::6]) < 110:
+        detected = _contrast_sound(patch)
+        checked = True
+        if detected is not None and luminance(detected[4]) < 110:
+            return _paint_sound(patch,text,*detected)
     closed = cv2.morphologyEx(white, cv2.MORPH_CLOSE, np.ones((3,3), np.uint8))
     _, labels, stats, _ = cv2.connectedComponentsWithStats(255-closed)
     ids = [i for i,(x,y,a,b,n) in enumerate(stats) if i and x*y and x+a<w and y+b<h
            and b>.36*h and n>.01*w*h]
-    if not 3 <= len(ids) <= 12:
-        return None
+    if 3 <= len(ids) <= 12:
+        result = _paint_sound(patch,text,labels,stats,ids,white,(255,255,255))
+        if result is not None:
+            return result
+    if not checked:
+        detected = _contrast_sound(patch)
+    return _paint_sound(patch,text,*detected) if detected is not None else None
+
+
+def _paint_sound(patch,text,labels,stats,ids,white,rim_color,contrast=None):
+    from PIL import Image
+    h,w = patch.shape[:2]
     ink = np.isin(labels, ids).astype(np.uint8)
     x,y,a,b = cv2.boundingRect(ink)
     if a < .63*w or not .065 < ink.mean() < .45:
@@ -1296,59 +1477,93 @@ def _outlined_gradient(patch, text):
               if np.count_nonzero((core>0) & (labels==i)) > 25]
     if len(colors)!=len(ids):
         return None
-    if np.median(np.ptp(colors,axis=1)) < 45 and max(map(np.mean, colors)) > 155:
+    if luminance(rim_color)>155 and np.median(np.ptp(colors,axis=1)) < 45 and max(map(np.mean, colors)) > 155:
         return None
-    weight, rim = _rim_style(ink, white, np.median(stats[ids,3]))
+    source_width = _ridge_width(ink)
+    weight, rim = _rim_style(ink, white, np.median(stats[ids,3]), source_width)
+    if contrast is not None:
+        rim = 0 if contrast < 15 else max(2,rim)
+        # Keep a new outline inside the tile even for a clipped original.
+        y = max(y,rim)
+        b = min(b,h-y-rim)
     centers = stats[ids,0]+stats[ids,2]/2
     order = np.argsort(centers)
-    palette = np.stack([np.interp(np.linspace(0,w,256),centers[order],c[order])
-                        for c in np.array(colors).T],axis=1).astype(np.uint8)
-    alpha = Image.new("L",(a,b))
-    if not _typeset(ImageDraw.Draw(alpha),text,None,0,0,a,b,255,0,b,sfx=True,weight=weight):
+    palette = _vertical_sound_palette(patch, core)
+    if palette is None:
+        palette = np.stack([np.interp(np.linspace(0,w,256),centers[order],c[order])
+                            for c in np.array(colors).T],axis=1).astype(np.uint8)[None]
+    def shape(weight):
+        alpha = Image.new("L",(a,b))
+        if not _typeset(ImageDraw.Draw(alpha),text,None,0,0,a,b,255,0,b,sfx=True,weight=weight):
+            return None
+        bounds = alpha.getbbox()
+        if not bounds:
+            return None
+        l,t,r,bt = bounds
+        # Warp the shaped run as a unit so vowel marks stay attached.
+        span = np.ptp(centers)
+        if span < .35*a:
+            return None
+        mid = stats[ids,1] + stats[ids,3]/2
+        slope = np.polyfit(centers, mid, 1)[0]
+        rise = float(np.clip(slope*span, -.38*b, .38*b))
+        height = min(b-abs(rise), 1.95*(bt-t))
+        start = y + (b-height-rise)/2
+        scale = a/(r-l)
+        matrix = np.float32([[scale,0,x-l*scale],
+                             [rise/(r-l),height/(bt-t),start-l*rise/(r-l)-t*height/(bt-t)]])
+        curves = _sound_envelope(centers, stats[ids,1], stats[ids,3], a, b, outlined=True)
+        if curves is None or np.max(curves[:,1]-curves[:,0]) > 1.95*(bt-t):
+            warped = cv2.warpAffine(np.asarray(alpha),matrix,(w,h),flags=cv2.INTER_CUBIC)
+        else:
+            warped = np.zeros((h,w), np.uint8)
+            warped[y:y+b,x:x+a] = _warp_sound(alpha, bounds, curves)
+        return warped
+
+    warped = shape(weight)
+    if warped is None:
         return None
-    bounds = alpha.getbbox()
-    if not bounds:
-        return None
-    l,t,r,bt = bounds
-    # Warp the shaped run as a unit so vowel marks stay attached.
-    span = np.ptp(centers)
-    if span < .35*a:
-        return None
-    mid = stats[ids,1] + stats[ids,3]/2
-    slope = np.polyfit(centers, mid, 1)[0]
-    rise = float(np.clip(slope*span, -.38*b, .38*b))
-    height = min(b-abs(rise), 1.95*(bt-t))
-    start = y + (b-height-rise)/2
-    scale = a/(r-l)
-    matrix = np.float32([[scale,0,x-l*scale],
-                         [rise/(r-l),height/(bt-t),start-l*rise/(r-l)-t*height/(bt-t)]])
-    curves = _sound_envelope(centers, stats[ids,1], stats[ids,3], a, b, outlined=True)
-    if curves is None or np.max(curves[:,1]-curves[:,0]) > 1.95*(bt-t):
-        warped = cv2.warpAffine(np.asarray(alpha),matrix,(w,h),flags=cv2.INTER_CUBIC)
-    else:
-        warped = np.zeros((h,w), np.uint8)
-        warped[y:y+b,x:x+a] = _warp_sound(alpha, bounds, curves)
-    layer = Image.new("RGBA",(w,h),"white")
+    # Stretching changes stroke width. Try one neighbouring style only when
+    # the measured result is off, and keep the closer fully shaped word.
+    actual = _ridge_width((warped >= 128).astype(np.uint8))
+    if source_width and actual:
+        retry = _weight_retry(weight, source_width, actual)
+        if retry:
+            alternative = shape(retry)
+            if alternative is not None:
+                width = _ridge_width((alternative >= 128).astype(np.uint8))
+                if width and abs(width-source_width) < abs(actual-source_width):
+                    warped = alternative
+    layer = Image.new("RGBA",(w,h),rim_color)
     stroke = min(rim, x, y, w-x-a, h-y-b)
-    if stroke < 1:
+    if stroke < 1 and rim:
         return None
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*stroke+1,)*2)
     layer.putalpha(Image.fromarray(cv2.dilate(warped,kernel)))
-    layer.paste(Image.fromarray(palette[None]).resize((w,h)),(0,0),Image.fromarray(warped))
+    layer.paste(Image.fromarray(palette).resize((w,h)),(0,0),Image.fromarray(warped))
     # Thin serifs may disappear when closing the white rim. Include its
     # connected tips, but never follow an outline into a white panel.
-    _, rims, sizes, _ = cv2.connectedComponentsWithStats(white)
-    near = np.unique(rims[cv2.dilate(ink, None, iterations=2)>0])
-    small_rims = [j for j in near if j and sizes[j,4] < .18*w*h
-                  and sizes[j,2] < .9*w and sizes[j,3] < .95*h]
-    mask = cv2.dilate(ink, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*rim+5,)*2))
-    if small_rims:
-        mask |= cv2.dilate(np.isin(rims, small_rims).astype(np.uint8), None, iterations=2)
+    if contrast is None:
+        _, rims, sizes, _ = cv2.connectedComponentsWithStats(white)
+        near = np.unique(rims[cv2.dilate(ink, None, iterations=2)>0])
+        small_rims = [j for j in near if j and sizes[j,4] < .18*w*h
+                      and sizes[j,2] < .9*w and sizes[j,3] < .95*h]
+        mask = cv2.dilate(ink, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*rim+5,)*2))
+        if small_rims:
+            mask |= cv2.dilate(np.isin(rims, small_rims).astype(np.uint8), None, iterations=2)
+    else:
+        # Open outlines have an antialiased fringe and sometimes a soft shadow.
+        radius = 2 if not rim else min(9, rim + (6 if contrast < 40 else 4))
+        mask = cv2.dilate(ink, cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*radius+1,)*2))
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((7,7),np.uint8))
     if mask.mean() > .65:
         return None
     # Repair only lettering at source resolution. A blurred, expanded mask
     # also wipes out fine speed lines and textures between letters.
-    base = Image.fromarray(cv2.inpaint(patch, mask, 3, cv2.INPAINT_NS))
+    restored = cv2.inpaint(patch, mask, 3, cv2.INPAINT_NS)
+    if contrast is not None:
+        _restore_grain(restored, mask)
+    base = Image.fromarray(restored)
     base.paste(layer,(0,0),layer)
     return base
 

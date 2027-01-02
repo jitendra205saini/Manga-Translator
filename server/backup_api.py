@@ -51,6 +51,13 @@ def _spell(t):
     return re.sub(r"[A-Za-z]+", fix, t)
 
 
+def unknown_word(word):
+    """Dictionary mein nahi? (Dictionary na ho to False: shak mein kuch mat hatao.)"""
+    _spell("")
+    sp = _sp[0]
+    return bool(sp) and word.lower() not in sp
+
+
 def clean(text):
     """Backup ko bhejne se pehle OCR text saaf karo. "" = kachra (bina matlab ke akshar), mat bhejo."""
     t = " ".join(text.split())

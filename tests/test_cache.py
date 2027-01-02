@@ -240,6 +240,43 @@ class SeamTests(unittest.TestCase):
 
 
 class CacheTests(unittest.IsolatedAsyncioTestCase):
+    def test_seam_sound_needs_alignment_consensus_and_single_owner(self):
+        image = Image.new("RGB", (320,400))
+        upper = dict(kind="free", box=(60,130,150,199), text="SW")
+        lower = dict(kind="free", box=(70,201,160,270), text="OOSH")
+        with patch.object(tr.paddle_ocr, "available", return_value=True), patch.object(
+                tr, "_retry_sound", return_value="SWOOSH") as retry:
+            for bad in (dict(lower,speech=True), dict(lower,box=(180,201,280,270)),
+                        dict(lower,text="ORD"),dict(lower,box=(70,230,160,270))):
+                self.assertEqual(len(tr._join_seam_sounds(image,[upper,bad],[200])),2)
+            retry.assert_not_called()
+            result = tr._join_seam_sounds(image,[upper,lower],[200])
+            self.assertEqual(result[0]["box"],(60,130,160,270))
+            self.assertEqual(result[0]["text"],"SWOOSH")
+            self.assertEqual(tr._owned_groups(result,0,200),[])
+            self.assertEqual(tr._owned_groups(result,200,200),result)
+            retry.return_value = "WHOOSH"
+            self.assertEqual(len(tr._join_seam_sounds(image,[upper,lower],[200])),2)
+
+    def test_new_free_sounds_keep_dialogue_and_existing_hindi(self):
+        import llm
+        with patch.object(tr,"llm",llm):
+            for word in ("HOP","BURP","FLINCH","BZZT","MUMBLE"):
+                group = dict(kind="free",text=word)
+                self.assertEqual(tr._sound_fallback(group,""), llm.SFX_MARK+tr._SOUNDS[word])
+                self.assertEqual(tr._sound_fallback(group,"पहले से"),"पहले से")
+                self.assertFalse(tr._sound_fallback(dict(group,speech=True),""))
+
+    def test_split_sound_needs_direct_confirmation(self):
+        with patch.object(tr.paddle_ocr, "english_sound_reads", create=True) as reads:
+            self.assertTrue(tr._noisy_sound("SW OOSH"))
+            reads.return_value = [("SW OOSH", .96), ("ＳＷＯＯＳＨ", .92)]
+            self.assertEqual(tr._retry_sound(None), "SWOOSH")
+            reads.return_value = [("SW OOSH", .96), ("SWO-OSH", .99)]
+            self.assertFalse(tr._retry_sound(None))
+            reads.return_value = [("SW OOSH", .96), ("TAK", .99)]
+            self.assertFalse(tr._retry_sound(None))
+
     def test_sound_retry_requires_consensus(self):
         with patch.object(tr.paddle_ocr, "english_sound_reads", create=True) as reads:
             reads.return_value = [("TAT", .98), ("Tat!", .92)]
@@ -311,6 +348,47 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(list(tr._cache), ["p_other"])
             self.assertEqual(tr._disk_get("p_common", editing=True), page)
 
+    async def test_sfx_switch_keeps_separate_saved_pages(self):
+        raw = png(4)
+        await tr.translate_page(raw, url="page")
+        self.assertIsNone(await tr.url_cached("page", sfx=False))
+        await tr.translate_page(raw, url="page", sfx=False)
+        self.assertEqual(tr._translate_page.await_count, 2)
+        self.assertEqual([c.args[-1] for c in tr._translate_page.await_args_list], [True, False])
+        self.assertIsNotNone(await tr.url_cached("page", sfx=False))
+
+    async def test_forget_removes_every_version_of_only_the_given_pages(self):
+        for lang, sfx in (("Auto", True), ("Auto", False), ("en", True)):
+            await tr.translate_page(png(5), lang, url="bad", sfx=sfx)
+        await tr.translate_page(png(5), next_raws=[png(6)])
+        await tr.translate_page(png(7, "black"), url="keep")
+        extra = Path(tr.CACHE_DIR, "notes.json")
+        extra.write_text("{}")
+        for warm in (True, False):
+            result = await tr.forget_pages(["bad", "never seen"])
+            self.assertEqual((result["pages"], result["failed"]), (int(warm), 0))
+            tr._cache.clear()
+        self.assertIsNone(await tr.url_cached("bad"))
+        self.assertIsNone(await tr.url_cached("bad", sfx=False))
+        self.assertIsNotNone(await tr.url_cached("keep"))
+        self.assertTrue(extra.exists())
+        self.assertEqual(len(list(Path(tr.CACHE_DIR).iterdir())), 3)
+        count = tr._translate_page.await_count
+        await tr.translate_page(png(5), url="bad")
+        self.assertEqual(tr._translate_page.await_count, count + 1)
+
+    def test_only_drawn_sounds_are_skipped_when_sfx_is_off(self):
+        def drawn(text, lang="en", **extra):
+            return tr._drawn_sound(dict(dict(kind="free", bbox=None, text=text), **extra), lang)
+        with patch.object(tr.backup_api, "unknown_word", side_effect=lambda w: w == "KWAJIK"):
+            for text in ("TAK", "KNOCK-KNOCK", "쿠웅", "KWAJIK!"):
+                self.assertTrue(drawn(text), text)
+            for text in ("MEANWHILE", "Three days later", "", "Seoul, 쿠웅 station"):
+                self.assertFalse(drawn(text), text)
+            self.assertTrue(drawn("쾅", "ko", _ko_sound="धड़ाम"))
+            self.assertFalse(drawn("안녕", "ko"))
+            self.assertFalse(drawn("TAK", kind="bubble", bbox=(0, 0, 9, 9)))
+
     async def test_simultaneous_redos_share_only_the_current_request(self):
         raw = png(3)
         started, release = asyncio.Event(), asyncio.Event()
@@ -342,6 +420,16 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(tr, "llm", llm):
             flags = tr._review_dialogue(groups, lines, rows, (src, src), Image.fromarray(src))
             self.assertIn("Possible original lettering", flags["0"])
+            dark = 255-src
+            self.assertIn("Possible original lettering", tr._review_dialogue(
+                groups[:1], lines[:1], rows, (dark, dark), Image.fromarray(dark))["0"])
+            aside = dict(group, bbox=(0,0,160,90), box=(10,40,140,80))
+            self.assertFalse(tr._review_dialogue([aside], lines[:1], rows, (src,src), Image.fromarray(src)))
+            seam = np.full_like(src,255)
+            seam[-12:,30:35] = seam[-12:,50:55] = 0
+            clipped = dict(group, box=(10,40,140,90))
+            self.assertIn("Possible original lettering", tr._review_dialogue(
+                [clipped], lines[:1], rows, (seam,seam), Image.fromarray(seam))["0"])
             self.assertIn("Possible overlap", flags["1"])
             self.assertEqual(flags["2"], ["Missing translation"])
             self.assertEqual(flags["3"], ["Check English text"])

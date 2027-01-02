@@ -14,6 +14,21 @@ import llm
 
 
 class SpeedTests(unittest.IsolatedAsyncioTestCase):
+    def test_arc_ocr_only_flattens_curved_ink(self):
+        import numpy as np
+        import paddle_ocr as p
+        for sign in (-1,1):
+            image = np.full((100,240,3),255,np.uint8)
+            for x in range(240):
+                y = round(50 + sign*32*((x-120)/120)**2)
+                image[y-14:y+14,x] = 0
+            straight = p._flatten_arc(image)
+            self.assertIsNotNone(straight)
+            centers = [np.flatnonzero(straight[:,x,0]<128).mean() for x in range(10,230)]
+            self.assertLess(np.ptp(centers),4)
+            self.assertIsNone(p._flatten_arc(straight))
+        self.assertIsNone(p._flatten_arc(np.zeros_like(image)))
+
     async def test_startup_continues_after_a_model_fails(self):
         import server
         import inpaint

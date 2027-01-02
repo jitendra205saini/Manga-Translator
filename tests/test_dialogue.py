@@ -418,6 +418,16 @@ class DialogueTests(unittest.TestCase):
         self.assertEqual(llm.fix_names("मिराजी! मिराज और मिरा।", "a"), "मीराजी! मिराज और मीरा।")
         self.assertEqual(llm.fix_names("मिरा", "b"), "मिरा")
 
+    def test_common_words_do_not_count_as_respectful_requests(self):
+        from casual import casual
+        for formal, spoken in (("यदि तुम्हारे लिए है", "अगर तुम्हारे लिए है"),
+                               ("इसलिए प्रतीक्षा करो", "इसलिए इंतज़ार करो"),
+                               ("मुझे सहायता चाहिए", "मुझे मदद चाहिए"),
+                               ("उसने कई कार्य किए", "उसने कई काम किए")):
+            self.assertEqual(casual(formal), spoken)
+        for respectful in ("प्रतीक्षा कीजिए", "यदि हो सके तो बैठिए", "यदि हो सके तो जाइए", "आप प्रतीक्षा करें"):
+            self.assertEqual(casual(respectful), respectful)
+
     def test_names_survive_casual_replacements(self):
         llm.update_memory("a", {"Adesh": {"hi": "आदेश"}}, [])
         self.assertEqual(llm.fix_names("यदि आदेश आए तो बताना।", "a"), "अगर आदेश आए तो बताना।")

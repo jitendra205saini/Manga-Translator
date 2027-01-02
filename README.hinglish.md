@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.16.6-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.17.0-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.hinglish.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.hinglish.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -47,6 +47,8 @@ Pehle do examples mein dard ki awaaz hai. Teesre mein HUG bubble ke bahar likha 
 **Development code mein watermark check.** [Saved webtoon strip](docs/webtoon-en.jpg) mein ship ke neeche site ke logo par galti se “धड़ाम!” likh gaya tha. Naye filter ne logo ko translation se bahar rakha aur saare 8 detected dialogue groups bachaye. [Purane output](docs/webtoon-hi.jpg) mein galti dekh sakte ho. [Filter kaise kaam karta hai](docs/ARCHITECTURE.md#sound-effects-and-site-credits).
 
 ### 2. Aadha bubble ek image mein, aadha agli mein
+
+**v2.17.0** — Popup mein **Translate sound effects (SFX)** band karo to art par bani awaazein original rehti hain, dialogue aur captions Hindi mein hi aate hain. **Redo visible pages** screen par dikh rahe pages dobara translate karta hai. **Clear this chapter** sirf khule chapter ki saved Hindi (aapke edits bhi) hatakar use naye sire se shuru karta hai. Bolchaal wale shabd ab “लिए”, “इसलिए” aur “चाहिए” wali lines par bhi lagte hain.
 
 **v2.16.6** — Jude hue bubbles mein Hindi text original dialogue ki jagah follow karta hai. Chhoti last line ko dobara fit kar sakta hai. Glossary mein possible spellings aur exact matches alag hain. Neeche references mein Webtoon Translator aur Manga Reader ke ideas ki details hain.
 
@@ -153,7 +155,10 @@ Corrections PC ke translation cache mein rehti hain aur refresh ya restart ke ba
 - **Long strips** — Tilted aur blurred dialogue ke liye bubble ke aas-paas ki layer hi process hoti hai. LaMa model ke input banate waqt extra float copies kam hoti hain.
 - **Page cache** — Ek saved page ki simultaneous requests ke liye page file ek baar padhi jaati hai. RAM mein 64 keys tak encoded images aur seam patches ke liye 64 MiB share karti hain. RAM se page hatne par disk copy safe rehti hai.
 - **Repeat processing** — Ek hi chapter mein same settings ke saath ek hi waqt par do identical redo requests aayein toh translation ek baar hoti hai. Baad mein redo karoge toh fresh translation milegi. Manga LaMa same artwork aur mask ke 32 results tak RAM mein rakhta hai (replacement pixels ke liye maximum 8 MiB). Ek model ka startup fail ho toh baaki warm-up chalte hain.
-- **Dialogue checks** — Naye translated page par right-click karke **Edit Hindi translation** kholo. Missing dialogue, English output, fit na hone wali lines aur possible overlap ki warnings yahin dikhti hain. Light bubbles mein bache hue original letters ka bhi andaaza lagta hai. Warning dekhkar line check kar lo. Jaanbujhkar field clear karne par original text wapas aata hai.
+- **Coloured outlines aur kate SFX** — White border adhura ho toh renderer kam se kam teen letter shapes ke around matching contrast check karta hai. Light ink ki coloured outline aur crop ke upar ya neeche kate letters handle kar sakta hai. Cleanup ke baad paas ka texture bhi use hota hai. Unclear cases mein pehle wala fallback rehta hai.
+- **SFX colour aur weight** — Saaf white outline ki motai ink ke edge se measure hoti hai. Ek hi height par strokes ke colours match hon toh vertical gradient use hota hai. Stretch ke baad renderer ek aur font weight try kar sakta hai aur original ke kareeb wala rakhta hai. Gradient unclear ho toh har letter ke sampled colours use hote hain.
+- **Curved aur split SFX** — Background ek jaisa ho toh English OCR retry curved lettering ko seedha karke bhi padhta hai. Do strips ke aligned tukde tabhi judte hain jab known SFX bane aur combined crop ki multiple OCR readings match karein. Hindi fallback mein HOP, BURP, FLINCH, BZZT aur MUMBLE bhi hain.
+- **Dialogue checks** — Naye translated page par right-click karke **Edit Hindi translation** kholo. Missing dialogue, English output, fit na hone wali lines aur possible overlap ki warnings yahin dikhti hain. Light aur dark bubbles ke OCR area mein bache original letters check hote hain, page ke kate hue edges par bhi. Lagbhag white ya black bubble ke page edge par ek line mein kam se kam teen letter shapes milne par extra cleanup pass chalta hai. Akele marks aur coloured strokes ko ye pass chhod deta hai. Shared bubble mein overlap wali jagah original dialogue ke centres ke hisaab se bantti hai. Tukdon mein mile English SFX ko retry par ek matching poori OCR reading bhi chahiye. Warning dekhkar line check kar lo. Jaanbujhkar field clear karne par original text wapas aata hai.
 - **Irregular bubbles** — Agar bubble ke beech mein jagah kam ho toh renderer doosra chauda hissa bhi try karta hai. Chhote boxes mein Hindi text ko shrink karne se pehle alag line breaks compare hote hain.
 - **Gradient titles** — Bold Hindi titles ke rang original letters se liye jaate hain. Plain background par, chahe uska rang bright ho ya neutral, agar outline, glow ya shadow saaf dikhe toh renderer 6 pixels tak ka effect bhi match kar sakta hai. Transparency ka andaaza visible colors se lagta hai. Agar edges clear na hon toh default outline rehti hai. Cached image refresh karne ke liye right-click karke **Translate this page again** chunein.
 
@@ -261,6 +266,9 @@ Chapter kholo aur extension **ON** karo. Site yaad rakhne ke liye **Always on fo
 |---|---|
 | Gemini aur Groq | Configured cloud providers chalaate hain. Vision models ko marked page images, dialogue aur series context bheja ja sakta hai. |
 | Local AI | PC par IndicTrans2 se English translate karta hai. Normal order mein Gemini ke baad aur Groq se pehle aata hai. |
+| Translate sound effects (SFX) | Band karne par bubble ke bahar bani awaazein original rehti hain aur unka extra OCR nahi chalta. Dono settings ke pages alag save hote hain. |
+| Redo visible pages | Screen par dikh rahe pages ka naya translation. Cloud AI on ho to requests lagti hain. |
+| Clear this chapter | Doosre click ke baad is tab mein load hue pages ki saved Hindi hatata hai. Baaki chapters aur offline library safe rehte hain. |
 | Fast mode | Gemini Flash-Lite models pehle try karta hai. |
 | Backup translator | English text ke liye alag API key wali web service. Successful results save hote hain. |
 | `server/config.json` | Models, image size aur batching ke liye [example settings](server/config.example.json) dekho. Default batch mein 6 compatible pages tak aur 0.6 second ka wait hai. |

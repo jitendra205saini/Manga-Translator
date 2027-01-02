@@ -8,7 +8,7 @@
 
 Japanese · Korean · Chinese · English → हिन्दी
 
-<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.16.6-blue"></a>
+<a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/server/version.txt"><img alt="version" src="https://img.shields.io/badge/version-v2.17.0-blue"></a>
 <a href="https://www.python.org/downloads/"><img alt="python" src="https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="platform" src="https://img.shields.io/badge/platform-Windows%2011-0078D6?logo=windows&logoColor=white"></a>
 <a href="https://github.com/jitendra205saini/Manga-Translator/blob/main/README.md#installation"><img alt="firefox" src="https://img.shields.io/badge/Firefox-supported-FF7139?logo=firefoxbrowser&logoColor=white"></a>
@@ -47,6 +47,8 @@ These matching crops show two cries of pain and an action label outside a bubble
 **Watermark check in the source.** On the [saved webtoon strip](docs/webtoon-en.jpg), the old output put “धड़ाम!” over a site logo below the ship. The new filter excluded that logo before translation and kept all eight detected speech groups. The [saved output](docs/webtoon-hi.jpg) shows the original failure. See [how the check works](docs/ARCHITECTURE.md#sound-effects-and-site-credits).
 
 ### 2. One bubble cut across two images
+
+**v2.17.0** — Turn **Translate sound effects (SFX)** off in the popup to keep drawn sounds in the original language while dialogue and captions stay in Hindi. **Redo visible pages** translates what is on screen again. **Clear this chapter** deletes only the open chapter's saved Hindi, including corrections, and starts it again. Everyday Hindi replacements now also apply to lines containing words such as “लिए”, “इसलिए” and “चाहिए”.
 
 **v2.16.6** — Hindi lettering now follows the original dialogue in connected bubbles and can reflow short final lines. The translator separates possible spelling variants from exact glossary matches. See the project references below for the ideas from Webtoon Translator and Manga Reader.
 
@@ -153,7 +155,10 @@ Corrections stay in this PC’s translation cache across refreshes and restarts.
 - **Long strips** — Rotated and blurred dialogue uses a local image layer around the bubble. LaMa prepares contiguous model inputs to avoid extra full-size float copies.
 - **Page cache** — Concurrent requests for the same saved page share a single page read. Up to 64 keys share a 64 MiB budget for encoded images and seam patches. Evicting a page from RAM leaves its disk copy intact.
 - **Repeat processing** — Simultaneous identical redo requests in a chapter share one translation. A later redo still requests a fresh translation. Manga LaMa reuses up to 32 exact crop and mask matches in RAM (8 MiB of replacement pixels maximum). A failed model warm-up no longer skips the remaining startup checks.
-- **Dialogue checks** — Right-click a newly translated page and choose **Edit Hindi translation** to see warnings for missing dialogue, English output, fit failures and possible overlaps. On light bubbles, unchanged dark strokes can also flag leftover lettering. These local checks use existing OCR and layout data. Review warnings before making corrections. Clearing a line deliberately restores its original text.
+- **Coloured outlines and clipped SFX** — If a white rim is incomplete, the renderer checks for a consistent contrasting band around at least three letter shapes. It can preserve light ink with a coloured outline, recover letters touching the top or bottom of a crop, and blend nearby grain into repaired areas. Uncertain cases use the existing fallback.
+- **SFX colour and weight** — For distinct white outlines, the renderer measures rim width from the ink edge and samples vertical colour changes when strokes at the same height agree. After stretching, it can try one other font weight and keeps the closer stroke width. Uncertain gradients fall back to the per-letter palette.
+- **Curved and split SFX** — The local English OCR retry can straighten a curved line against a consistent background. At a strip boundary, two aligned fragments can become one effect when they form a known sound and multiple OCR readings of the combined crop agree. The Hindi fallback now includes HOP, BURP, FLINCH, BZZT and MUMBLE.
+- **Dialogue checks** — Right-click a newly translated page and choose **Edit Hindi translation** to see warnings for missing dialogue, English output, fit failures and possible overlaps. Light and dark bubbles are checked for surviving source strokes inside the OCR box, including clipped letters at strip edges. On near-white or near-black bubbles, a second cleanup pass can remove a row of at least three aligned letter shapes at the page edge. Isolated marks and coloured strokes are left for review. Shared bubbles divide overlapping space by distance to the source text centres. Fragmented English sound effects require a matching whole OCR reading on retry. These local checks use existing OCR and layout data. Review warnings before making corrections. Clearing a line deliberately restores its original text.
 - **Irregular bubbles** — When a divider or notch blocks the center, the renderer also tries a wider part of the bubble. For very small boxes it compares line breaks before shrinking the complete Hindi text.
 - **Gradient titles** — The server samples the original ink for bold Hindi lettering. On solid backgrounds, including saturated colors it can also match a consistent outline, glow or offset shadow up to six pixels wide. It samples the visible blended colors, so transparency is approximate. Unclear edges keep the default outline. To refresh a cached image, right-click it and select **Translate this page again**.
 
@@ -261,6 +266,9 @@ Open a chapter, click the extension and switch it **ON**. Select **Always on for
 |---|---|
 | Gemini and Groq | Enable configured cloud providers. Vision models can receive marked page images, dialogue and series context. |
 | Local AI | Runs IndicTrans2 on this PC for English. With the usual provider order it follows Gemini and precedes Groq. |
+| Translate sound effects (SFX) | Off keeps effects drawn outside speech bubbles untouched and skips their extra OCR passes. Each setting has its own saved pages. |
+| Redo visible pages | Requests fresh translations for finished pages on screen. Uses AI requests when a cloud provider is on. |
+| Clear this chapter | Deletes saved Hindi for pages loaded in this tab after a second click. Other chapters and the offline library stay. |
 | Fast mode | Prefers Gemini Flash-Lite models. |
 | Backup translator | Optional English text API with a separate key. Successful results are saved. |
 | `server/config.json` | See [example settings](server/config.example.json) for provider models, image size and batching. Defaults allow six compatible pages per batch and a 0.6-second wait. |

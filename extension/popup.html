@@ -32,11 +32,20 @@
     <a href="http://127.0.0.1:47391/library" target="_blank" rel="noreferrer">Offline library ↗</a>
   </div>
   <div id="saved" role="status" class="muted"></div>
+  <div class="row" style="gap:8px">
+    <button id="redo" title="Translate the pages you can see now again. Uses AI requests." style="flex:1;padding:7px;border:1px solid #d1d5db;background:#fff;border-radius:6px;cursor:pointer">Redo visible pages</button>
+    <button id="forget" title="Delete the saved Hindi of this chapter only, including your corrections, then translate it again." style="flex:1;padding:7px;border:1px solid #d1d5db;background:#fff;border-radius:6px;cursor:pointer">Clear this chapter</button>
+  </div>
+  <div id="cleared" role="status" class="muted"></div>
   <div class="row"><a href="http://127.0.0.1:47391/library/cache" target="_blank" rel="noreferrer">Manage translation cache ↗</a></div>
   <div class="row"><a href="http://127.0.0.1:47391/studio/" target="_blank" rel="noreferrer">SFX Studio ↗</a></div>
   <div class="row">
     <label for="always">Always on for this site</label>
     <input type="checkbox" id="always">
+  </div>
+  <div class="row">
+    <label for="sfx" title="Off: drawn sounds on the artwork stay in the original language. Dialogue and captions are still translated.">Translate sound effects (SFX)</label>
+    <input type="checkbox" id="sfx">
   </div>
   <div class="row">
     <label for="fast" title="Uses the faster Gemini Flash-Lite models first: about 2x faster, Hindi a little simpler">Fast mode (quicker, simpler Hindi)</label>

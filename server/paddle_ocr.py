@@ -155,6 +155,40 @@ def _retry_tilted(arr, detections, results, sess, chars):
             results[i] = text, score
 
 
+def _flatten_arc(arr):
+    """Straighten one well-supported curved line for recognition only."""
+    h,w = arr.shape[:2]
+    if w < 64 or h < 32 or w < h or w > 6*h:
+        return None
+    gray = cv2.cvtColor(arr, cv2.COLOR_BGR2GRAY)
+    rim = np.concatenate((gray[0],gray[-1],gray[:,0],gray[:,-1]))
+    bg = int(np.median(rim))
+    if np.mean(np.abs(rim.astype(np.int16)-bg) < 35) < .7:
+        return None
+    ink = gray < bg-65 if bg > 128 else gray > bg+65
+    if not .04 < ink.mean() < .55:
+        return None
+    xs, ys = [], []
+    for i in range(12):
+        section = ink[:, i*w//12:(i+1)*w//12]
+        rows = np.flatnonzero(section.any(axis=1))
+        if len(rows) >= .16*h:
+            xs.append((i+.5)/6-1)
+            ys.append((rows[0]+rows[-1])/2)
+    if len(xs) < 8 or min(xs) > -.6 or max(xs) < .6:
+        return None
+    a,b,c = np.polyfit(xs, ys, 2)
+    if not .12*h <= abs(a) <= .85*h or np.mean(np.abs(np.polyval((a,b,c),xs)-ys)) > .085*h:
+        return None
+    path = np.polyval((a,b,c), np.linspace(-1,1,w))
+    if path.min() < 0 or path.max() >= h:
+        return None
+    yy,xx = np.indices((h,w),dtype=np.float32)
+    yy += (path-h/2).astype(np.float32)
+    return cv2.remap(arr,xx,yy,cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT,
+                     borderValue=(bg,bg,bg))
+
+
 def english_sound_reads(crop):
     """Batch upright and slanted readings of one isolated comic effect."""
     with _lock:
@@ -162,6 +196,9 @@ def english_sound_reads(crop):
     arr = cv2.cvtColor(np.asarray(crop.convert("RGB")), cv2.COLOR_RGB2BGR)
     h, w = arr.shape[:2]
     variants = [arr]
+    straight = _flatten_arc(arr)
+    if straight is not None:
+        variants.append(straight)
     if h > 1.25*w:
         for direction in (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE):
             side = cv2.rotate(arr, direction)

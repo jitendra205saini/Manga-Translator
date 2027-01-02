@@ -599,3 +599,45 @@ test("redo without spill restores the neighbour and invalidates pending draws", 
   assert.equal(o.tok, 2);
   assert.equal(r.spills.size, 0);
 });
+
+test("clearing a chapter sends only its pages and translates them again", async () => {
+  const calls = [];
+  const r = reader(msg => { calls.push(msg); return {image:"again"}; });
+  const a = r.image(0), b = r.image(1);
+  const url = a.src, blank = b.src;
+  r.originals.set(a, {url, src:url, lazyAttrs:{}, hindi:"data:old"});
+  a.dataset.mtDone = "1";
+  r.empty.set(b, blank);
+  const sent = [];
+  r.ctx.chrome.runtime.sendMessage = async msg => { sent.push(msg); return {pages:2}; };
+  r.ctx.IntersectionObserver = r.ctx.MutationObserver = class { observe() {} disconnect() {} };
+  const reply = await new Promise(resolve => assert.equal(r.ctx.message({type:"forgetChapter"}, null, resolve), true));
+  assert.equal(reply.pages, 2);
+  assert.deepEqual([...sent[0].urls].sort(), [url, blank].sort());
+  assert.equal(r.originals.size, 0);
+  assert.equal(a.dataset.mtDone, undefined);
+});
+
+test("a failed clear leaves the translated chapter on screen", async () => {
+  const r = reader(() => null), a = r.image(0);
+  r.originals.set(a, {url:a.src, src:a.src, lazyAttrs:{}, hindi:"data:old"});
+  r.ctx.chrome.runtime.sendMessage = async () => ({error:"offline"});
+  const reply = await new Promise(resolve => r.ctx.message({type:"forgetChapter"}, null, resolve));
+  assert.equal(reply.error, "offline");
+  assert.equal(r.originals.size, 1);
+});
+
+test("redo visible pages skips pages outside the screen", async () => {
+  const calls = [];
+  const r = reader(msg => { calls.push(msg); return {image:"new"}; });
+  const near = r.image(0), far = r.image(5);
+  for (const img of [near, far]) r.originals.set(img, {url:img.src, src:img.src, lazyAttrs:{}});
+  let reply;
+  r.ctx.message({type:"redoVisible"}, null, v => { reply = v; });
+  assert.equal(reply.count, 1);
+  assert.equal(r.originals.has(near), false);
+  assert.equal(r.originals.has(far), true);
+  r.timers.get(50)();
+  await tick();
+  assert.equal(calls[0].fresh, true);
+});
